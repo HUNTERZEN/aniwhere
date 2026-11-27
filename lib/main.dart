@@ -6,6 +6,7 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'core/theme/app_theme.dart';
+import 'features/music/music_providers.dart';
 import 'core/router/app_router.dart';
 import 'core/services/settings_storage.dart';
 import 'core/utils/providers.dart';
@@ -45,6 +46,7 @@ class AniwhereApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(themeNotifierProvider);
+    final reduceMotion = ref.watch(reduceAnimationProvider) || MediaQuery.disableAnimationsOf(context);
     final flutterThemeMode = _mapThemeMode(themeMode);
 
     // Determine the effective brightness
@@ -74,6 +76,11 @@ class AniwhereApp extends ConsumerWidget {
           theme: AppTheme.lightTheme(lightDynamic),
           darkTheme: AppTheme.darkTheme(darkDynamic),
           themeMode: flutterThemeMode,
+          themeAnimationDuration: reduceMotion ? Duration.zero : kThemeAnimationDuration,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),
+            child: child!,
+          ),
           // Router configuration
           routerConfig: AppRouter.router,
         );

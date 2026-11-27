@@ -489,7 +489,11 @@ final animePlaylistsProvider = featuredPlaylistsProvider;
 
 /// Music search results across YouTube Music and 320kbps catalog
 final musicSearchProvider =
-    FutureProvider.family<List<MusicTrack>, String>((ref, query) {
+    FutureProvider.autoDispose.family<List<MusicTrack>, String>((ref, query) async {
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
+  await Future<void>.delayed(const Duration(milliseconds: 220));
+  if (disposed) return [];
   return ref.read(musicServiceProvider).search(query);
 });
 

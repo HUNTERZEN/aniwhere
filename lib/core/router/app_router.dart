@@ -37,6 +37,27 @@ class AppRouter {
   static const String player = '/player/:id';
   static const String details = '/details/:type/:id';
 
+  static Page<void> _tabPage(GoRouterState state, Widget child) {
+    return CustomTransitionPage<void>(
+      key: state.pageKey,
+      child: child,
+      transitionDuration: const Duration(milliseconds: 300),
+      reverseTransitionDuration: Duration.zero,
+      transitionsBuilder: (context, animation, secondaryAnimation, child) {
+        if (MediaQuery.disableAnimationsOf(context)) return child;
+        return FadeTransition(
+          opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
+          child: SlideTransition(
+            position: Tween(begin: const Offset(0, 0.018), end: Offset.zero)
+                .chain(CurveTween(curve: Curves.easeOutBack))
+                .animate(animation),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
   // Router configuration
   static final GoRouter router = GoRouter(
     navigatorKey: _rootNavigatorKey,
@@ -51,37 +72,27 @@ class AppRouter {
           GoRoute(
             path: home,
             name: 'home',
-            pageBuilder: (context, state) => const NoTransitionPage(
-              child: YouTubeScreen(),
-            ),
+            pageBuilder: (context, state) => _tabPage(state, const YouTubeScreen()),
           ),
           GoRoute(
             path: music,
             name: 'music',
-            pageBuilder: (context, state) => const NoTransitionPage(
-              child: MusicScreen(),
-            ),
+            pageBuilder: (context, state) => _tabPage(state, const MusicScreen()),
           ),
           GoRoute(
             path: browse,
             name: 'browse',
-            pageBuilder: (context, state) => const NoTransitionPage(
-              child: BrowseScreen(),
-            ),
+            pageBuilder: (context, state) => _tabPage(state, const BrowseScreen()),
           ),
           GoRoute(
             path: library,
             name: 'library',
-            pageBuilder: (context, state) => const NoTransitionPage(
-              child: LibraryScreen(),
-            ),
+            pageBuilder: (context, state) => _tabPage(state, const LibraryScreen()),
           ),
           GoRoute(
             path: settings,
             name: 'settings',
-            pageBuilder: (context, state) => const NoTransitionPage(
-              child: SettingsScreen(),
-            ),
+            pageBuilder: (context, state) => _tabPage(state, const SettingsScreen()),
           ),
         ],
       ),

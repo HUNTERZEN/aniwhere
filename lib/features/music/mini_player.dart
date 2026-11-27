@@ -1,4 +1,4 @@
-import 'dart:ui';
+import '../../core/widgets/glass_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,11 +29,6 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
     if (track == null) return const SizedBox.shrink();
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final glassEnabled = ref.watch(liquidGlassProvider);
-    final intensity = ref.watch(liquidGlassIntensityProvider);
-    final opacity = ref.watch(liquidGlassOpacityProvider);
-    final sigma = glassEnabled ? intensity.clamp(24.0, 36.0) : 24.0;
-    final alpha = glassEnabled ? opacity.clamp(0.24, 0.38) : 0.32;
 
     final contentColor = isDark ? Colors.white : Colors.black;
     final subColor = isDark ? Colors.white70 : Colors.black54;
@@ -81,7 +76,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
         });
       },
       child: AnimatedContainer(
-        duration: _isDragging ? Duration.zero : const Duration(milliseconds: 320),
+        duration: _isDragging || MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 320),
         curve: Curves.easeOutBack,
         margin: const EdgeInsets.symmetric(horizontal: 16),
         height: 58,
@@ -98,13 +93,9 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(29),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          child: GlassBackdrop(
             child: Container(
               decoration: BoxDecoration(
-                color: isDark
-                    ? Colors.black.withValues(alpha: alpha)
-                    : Colors.white.withValues(alpha: alpha.clamp(0.68, 0.82)),
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,

@@ -59,7 +59,7 @@ class YouTubeStreamProxy {
     String mimeType = 'video/mp4',
   }) async {
     await ensureStarted();
-    if (_port == 0) return remoteUrl; // Fallback to direct URL if proxy fails to bind
+    if (_port == 0) throw StateError('Could not start the local media server');
 
     final id = (++_counter).toString();
     String ext = 'mp4';
@@ -126,7 +126,12 @@ class YouTubeStreamProxy {
       } catch (_) {}
     }
 
-    final total = target.totalLength > 0 ? target.totalLength : 500 * 1024 * 1024;
+    if (target.totalLength <= 0) {
+      request.response.statusCode = HttpStatus.badGateway;
+      await request.response.close();
+      return;
+    }
+    final total = target.totalLength;
     final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
     int start = 0;
     int end = total - 1;
@@ -142,11 +147,22 @@ class YouTubeStreamProxy {
     }
 
     final response = request.response;
-    response.statusCode = HttpStatus.partialContent;
+    if (start < 0 || start >= total || end < start) {
+      response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+      response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
+      await response.close();
+      return;
+    }
+    response.statusCode = rangeHeader == null ? HttpStatus.ok : HttpStatus.partialContent;
     response.headers.set(HttpHeaders.contentTypeHeader, target.mimeType);
     response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-    response.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/$total');
+    if (rangeHeader != null) response.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/$total');
     response.headers.contentLength = (end - start + 1);
+
+    if (request.method == 'HEAD') {
+      await response.close();
+      return;
+    }
 
     const int chunkSize = 512 * 1024; // 512KB chunks are 100% accepted by YouTube iOS CDN
     int current = start;

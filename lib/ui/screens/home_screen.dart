@@ -27,7 +27,8 @@ class HomeScreen extends ConsumerWidget {
     final selectedIndex = _calculateSelectedIndex(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bottomPadding = MediaQuery.of(context).padding.bottom;
-    final playerState = ref.watch(musicPlayerProvider);
+    final hasTrack = ref.watch(musicPlayerProvider.select((s) => s.hasTrack));
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final isBarVisible = ref.watch(isBottomBarVisibleProvider);
     final activeYtVideo = ref.watch(activeYouTubeVideoProvider);
     final ytExpandProgress = ref.watch(ytExpandProgressProvider);
@@ -55,13 +56,13 @@ class HomeScreen extends ConsumerWidget {
           child,
 
           // Floating Music Mini Player stays cleanly above the 5-tab Liquid Glass bar
-          if (playerState.hasTrack && activeYtVideo == null)
+          if (hasTrack && activeYtVideo == null)
             Positioned(
               left: 0,
               right: 0,
               bottom: miniPlayerBottom,
               child: AnimatedSlide(
-                duration: const Duration(milliseconds: 350),
+                duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 350),
                 curve: Curves.easeOutCubic,
                 offset: isBarVisible ? Offset.zero : const Offset(0, 1.8),
                 child: IgnorePointer(
@@ -83,7 +84,7 @@ class HomeScreen extends ConsumerWidget {
             right: 0,
             bottom: -(navBottomMargin + _navBarHeight + 24.0) * ytExpandProgress,
             child: AnimatedSlide(
-              duration: const Duration(milliseconds: 380),
+              duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 380),
               curve: Curves.easeOutCubic,
               offset: isBarVisible ? Offset.zero : const Offset(0, 1.6),
               child: IgnorePointer(
@@ -172,6 +173,7 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
   double _velocityX = 0.0;
   int _hoverIndex = 0;
   int? _activePointer;
+  bool _previewing = false;
   DateTime? _pointerDownTime;
 
   @override
@@ -210,7 +212,7 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
   }
 
   void _springToIndex(double targetIndex, {double? velocity}) {
-    final reduceAnim = ref.read(reduceAnimationProvider);
+    final reduceAnim = MediaQuery.disableAnimationsOf(context) || ref.read(reduceAnimationProvider);
     if (reduceAnim) {
       _positionController.value = targetIndex;
       return;
@@ -228,7 +230,7 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
   }
 
   void _springLensTo(double target) {
-    final reduceAnim = ref.read(reduceAnimationProvider);
+    final reduceAnim = MediaQuery.disableAnimationsOf(context) || ref.read(reduceAnimationProvider);
     if (reduceAnim) {
       _lensController.value = target;
       return;
@@ -250,6 +252,8 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
   }
 
   void _handlePointerDown(PointerDownEvent event, double totalWidth) {
+    if (_activePointer != null) return;
+    _previewing = false;
     _activePointer = event.pointer;
     _pointerDownTime = DateTime.now();
     _downX = event.localPosition.dx;
@@ -278,7 +282,7 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
   }
 
   void _handlePointerMove(PointerMoveEvent event, double totalWidth) {
-    if (_activePointer != null && event.pointer != _activePointer) return;
+    if (event.pointer != _activePointer) return;
 
     // Ignore micro-jitter (< 1.5px) until intentional finger drag begins so a tap spring isn't cancelled
     if (!_hasDragged && (event.localPosition.dx - _downX).abs() < 1.5) {
@@ -303,7 +307,7 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
   }
 
   void _handlePointerUp(PointerUpEvent event, double totalWidth) {
-    if (_activePointer != null && event.pointer != _activePointer) return;
+    if (event.pointer != _activePointer) return;
     _activePointer = null;
     final pos = _xToTabPosition(event.localPosition.dx, totalWidth);
     final targetIndex = pos.round().clamp(0, _tabCount - 1);
@@ -324,7 +328,7 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
     // to the target tab, then bounce back into the resting frosted pill.
     if (holdMs < 160) {
       Future.delayed(const Duration(milliseconds: 150), () {
-        if (mounted && !_isInteracting) {
+        if (mounted && !_isInteracting && !_previewing) {
           _springLensTo(0.0);
         }
       });
@@ -338,9 +342,9 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
   }
 
   void _handlePointerCancel(PointerCancelEvent event) {
-    if (_activePointer != null && event.pointer != _activePointer) return;
+    if (event.pointer != _activePointer) return;
     _activePointer = null;
-    final targetIndex = _hoverIndex.clamp(0, _tabCount - 1);
+    final targetIndex = widget.selectedIndex;
     setState(() {
       _isInteracting = false;
       _hasDragged = false;
@@ -348,7 +352,6 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
     });
     _springLensTo(0.0);
     _springToIndex(targetIndex.toDouble());
-    widget.onTabSelected(targetIndex);
   }
 
   @override
@@ -362,12 +365,12 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
     final opacity = ref.watch(liquidGlassOpacityProvider);
 
     // Rich, creamy frosted blur like Picture 1 & 2 (sigma ~ 28, low dark tint so colors bloom through)
-    final sigma = glassEnabled ? intensity.clamp(24.0, 36.0) : 24.0;
-    final alpha = glassEnabled ? opacity.clamp(0.24, 0.38) : 0.32;
+    final sigma = glassEnabled ? intensity : 0.0;
+    final alpha = glassEnabled ? opacity : 1.0;
 
     final glassColor = isDark
         ? Colors.black.withValues(alpha: alpha)
-        : Colors.white.withValues(alpha: alpha.clamp(0.68, 0.82));
+        : Colors.white.withValues(alpha: alpha);
 
     return _buildExpandedNavBar(
       context,
@@ -388,7 +391,7 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
     double sigma,
   ) {
     // Allow unbounded spring overshoot for bouncy droplet animation
-    final lensSpringVal = _lensController.value;
+    final lensSpringVal = sigma > 0 && !MediaQuery.disableAnimationsOf(context) ? _lensController.value : 0.0;
     final clampedLens = lensSpringVal.clamp(0.0, 1.0);
 
     const tabs = [
@@ -443,146 +446,171 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
           final pillTop = (_barHeight - pillHeight) / 2;
           final dropletRect = Rect.fromLTWH(pillLeft, pillTop, pillWidth, pillHeight);
 
-          return Listener(
-            behavior: HitTestBehavior.opaque,
-            onPointerDown: (e) => _handlePointerDown(e, totalWidth),
-            onPointerMove: (e) => _handlePointerMove(e, totalWidth),
-            onPointerUp: (e) => _handlePointerUp(e, totalWidth),
-            onPointerCancel: _handlePointerCancel,
-            child: GestureDetector(
+          return MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onHover: (event) {
+              if (_isInteracting) return;
+              final index = _xToTabPosition(event.localPosition.dx, totalWidth)
+                  .round().clamp(0, _tabCount - 1);
+              if (_hoverIndex == index && _previewing) return;
+              _previewing = true;
+              _hoverIndex = index;
+              _springToIndex(index.toDouble());
+              _springLensTo(0.56);
+            },
+            onExit: (_) {
+              _previewing = false;
+              if (_isInteracting) return;
+              _hoverIndex = widget.selectedIndex;
+              _springToIndex(_hoverIndex.toDouble());
+              _springLensTo(0);
+            },
+            child: Listener(
               behavior: HitTestBehavior.opaque,
-              onHorizontalDragUpdate: (_) {},
-              child: Stack(
-                alignment: Alignment.center,
-                clipBehavior: Clip.none,
-                children: [
-                  // ── 1. Creamy Frosted Blur Bar Capsule (punches out blur inside the clear droplet when sliding, like Picture 2) ──
-                  Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(_barHeight / 2),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.10),
-                            blurRadius: 24,
-                            blurStyle: BlurStyle.outer,
-                          ),
-                        ],
-                      ),
-                      child: ClipPath(
-                        clipper: _BarMinusDropletClipper(
-                          barRadius: _barHeight / 2,
-                          dropletRect: dropletRect,
-                          punchFactor: clampedLens,
-                        ),
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(
-                            sigmaX: sigma,
-                            sigmaY: sigma,
-                          ),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(_barHeight / 2),
-                              color: glassColor,
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: isDark
-                                    ? [
-                                        Colors.white.withValues(alpha: 0.10),
-                                        Colors.white.withValues(alpha: 0.03),
-                                        Colors.black.withValues(alpha: 0.18),
-                                      ]
-                                    : [
-                                        Colors.white.withValues(alpha: 0.55),
-                                        Colors.white.withValues(alpha: 0.25),
-                                      ],
-                              ),
+              onPointerDown: (e) => _handlePointerDown(e, totalWidth),
+              onPointerMove: (e) => _handlePointerMove(e, totalWidth),
+              onPointerUp: (e) => _handlePointerUp(e, totalWidth),
+              onPointerCancel: _handlePointerCancel,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragUpdate: (_) {},
+                child: Stack(
+                  alignment: Alignment.center,
+                  clipBehavior: Clip.none,
+                  children: [
+                    // ── 1. Creamy Frosted Blur Bar Capsule (punches out blur inside the clear droplet when sliding, like Picture 2) ──
+                    Positioned.fill(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(_barHeight / 2),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.10),
+                              blurRadius: 24,
+                              blurStyle: BlurStyle.outer,
                             ),
-                          ),
+                          ],
                         ),
-                      ),
-                    ),
-                  ),
-
-                  // ── 1b. Outer Bar Specular Glass Rim (Picture 1 & 2) ──
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: CustomPaint(
-                        painter: _OuterCapsuleRimPainter(isDark: isDark),
-                      ),
-                    ),
-                  ),
-
-                  // ── 2. Bouncy Pill / Clear Magnifying Liquid Droplet (Placed BEHIND Tab Icons Row!) ──
-                  Positioned(
-                    left: pillLeft,
-                    top: pillTop,
-                    width: pillWidth,
-                    height: pillHeight,
-                    child: IgnorePointer(
-                      child: Stack(
-                        fit: StackFit.expand,
-                        clipBehavior: Clip.none,
-                        children: [
-                          // When sliding/bouncing (Picture 2): Real optical RawMagnifier reveals the sharp,
-                          // unblurred, magnified background through the frosted bar!
-                          if (clampedLens > 0.02)
-                            Opacity(
-                              opacity: (clampedLens * 1.25).clamp(0.0, 1.0),
-                              child: RawMagnifier(
-                                size: Size(pillWidth, pillHeight),
-                                magnificationScale: 1.0 + (0.22 * clampedLens),
-                                decoration: MagnifierDecoration(
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(pillHeight / 2),
-                                  ),
-                                  shadows: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.38 * clampedLens),
-                                      blurRadius: 18,
-                                      offset: const Offset(0, 6),
-                                    ),
-                                  ],
+                        child: ClipPath(
+                          clipper: _BarMinusDropletClipper(
+                            barRadius: _barHeight / 2,
+                            dropletRect: dropletRect,
+                            punchFactor: clampedLens,
+                          ),
+                          child: BackdropFilter(
+                            enabled: sigma > 0,
+                            filter: ImageFilter.blur(
+                              sigmaX: sigma,
+                              sigmaY: sigma,
+                            ),
+                            child: Container(
+                              color: glassColor,
+                              foregroundDecoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: isDark
+                                      ? [
+                                          Colors.white.withValues(alpha: 0.10),
+                                          Colors.white.withValues(alpha: 0.03),
+                                          Colors.black.withValues(alpha: 0.18),
+                                        ]
+                                      : [
+                                          Colors.white.withValues(alpha: 0.55),
+                                          Colors.white.withValues(alpha: 0.25),
+                                        ],
                                 ),
                               ),
                             ),
-
-                          // Resting Frosted Pillow (Picture 1) morphing into Clear Droplet Rim (Picture 2)
-                          CustomPaint(
-                            painter: _LiquidGlassPillPainter(
-                              isDark: isDark,
-                              dropletFactor: clampedLens,
-                              velocityX: _velocityX + _positionController.velocity * 2.0,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  // ── 3. All 5 Tab Destinations (Rendered ON TOP of the Droplet in crisp white, matching Picture 1 & 2) ──
-                  Row(
-                    children: List.generate(_tabCount, (i) {
-                      final dist = (currentTabPos - i).abs();
-                      final proximity = (1.0 - dist).clamp(0.0, 1.0);
-                      // Bouncy magnification as the pill/droplet glides under each tab
-                      final magnifyScale = 1.0 + (proximity * (0.05 + 0.10 * clampedLens));
-                      final isSelected = proximity > 0.45;
-                      return Expanded(
-                        child: Transform.scale(
-                          scale: magnifyScale,
-                          child: _TabDestinationItem(
-                            spec: tabs[i],
-                            isSelected: isSelected,
-                            proximity: proximity,
-                            isDark: isDark,
                           ),
                         ),
-                      );
-                    }),
-                  ),
-                ],
+                      ),
+                    ),
+
+                    // ── 1b. Outer Bar Specular Glass Rim (Picture 1 & 2) ──
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: CustomPaint(
+                          painter: _OuterCapsuleRimPainter(isDark: isDark),
+                        ),
+                      ),
+                    ),
+
+                    // ── 2. Bouncy Pill / Clear Magnifying Liquid Droplet (Placed BEHIND Tab Icons Row!) ──
+                    Positioned(
+                      left: pillLeft,
+                      top: pillTop,
+                      width: pillWidth,
+                      height: pillHeight,
+                      child: IgnorePointer(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          clipBehavior: Clip.none,
+                          children: [
+                            // When sliding/bouncing (Picture 2): Real optical RawMagnifier reveals the sharp,
+                            // unblurred, magnified background through the frosted bar!
+                            if (clampedLens > 0.02)
+                              Opacity(
+                                opacity: (clampedLens * 1.25).clamp(0.0, 1.0),
+                                child: RawMagnifier(
+                                  size: Size(pillWidth, pillHeight),
+                                  magnificationScale: 1.0 + (0.22 * clampedLens),
+                                  decoration: MagnifierDecoration(
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(pillHeight / 2),
+                                    ),
+                                    shadows: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(alpha: 0.38 * clampedLens),
+                                        blurRadius: 18,
+                                        offset: const Offset(0, 6),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+
+                            // Resting Frosted Pillow (Picture 1) morphing into Clear Droplet Rim (Picture 2)
+                            CustomPaint(
+                              painter: _LiquidGlassPillPainter(
+                                isDark: isDark,
+                                dropletFactor: clampedLens,
+                                velocityX: _velocityX + _positionController.velocity * 2.0,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    // ── 3. All 5 Tab Destinations (Rendered ON TOP of the Droplet in crisp white, matching Picture 1 & 2) ──
+                    Row(
+                      children: List.generate(_tabCount, (i) {
+                        final dist = (currentTabPos - i).abs();
+                        final proximity = (1.0 - dist).clamp(0.0, 1.0);
+                        // Bouncy magnification as the pill/droplet glides under each tab
+                        final magnifyScale = 1.0 + (proximity * (0.05 + 0.10 * clampedLens));
+                        final isSelected = proximity > 0.45;
+                        return Expanded(
+                          child: Semantics(
+                            button: true,
+                            selected: i == widget.selectedIndex,
+                            onTap: () => widget.onTabSelected(i),
+                            child: Transform.scale(
+                              scale: magnifyScale,
+                              child: _TabDestinationItem(
+                                spec: tabs[i],
+                                isSelected: isSelected,
+                                proximity: proximity,
+                                isDark: isDark,
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ),
+                  ],
+                ),
               ),
             ),
           );

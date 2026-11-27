@@ -1,5 +1,31 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../features/music/music_providers.dart';
+
+/// Shared backdrop for clipped sheets and playback controls.
+class GlassBackdrop extends ConsumerWidget {
+  const GlassBackdrop({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final enabled = ref.watch(liquidGlassProvider);
+    final blur = ref.watch(liquidGlassIntensityProvider);
+    final opacity = ref.watch(liquidGlassOpacityProvider);
+    return BackdropFilter(
+      enabled: enabled,
+      filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+      child: ColoredBox(
+        color: Theme.of(context).colorScheme.surface.withValues(
+          alpha: enabled ? 0.55 + opacity * 0.45 : 1,
+        ),
+        child: child,
+      ),
+    );
+  }
+}
 
 /// Shows an app-wide premium frosted glass bottom sheet matching the app's glass aesthetic.
 Future<T?> showFrostedGlassSheet<T>({
@@ -24,13 +50,9 @@ Future<T?> showFrostedGlassSheet<T>({
         constraints: BoxConstraints(maxHeight: maxH),
         child: ClipRRect(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+          child: GlassBackdrop(
             child: Container(
               decoration: BoxDecoration(
-                color: isDark
-                    ? Colors.black.withValues(alpha: 0.65)
-                    : Colors.white.withValues(alpha: 0.82),
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
                 border: Border(
                   top: BorderSide(

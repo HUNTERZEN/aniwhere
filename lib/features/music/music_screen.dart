@@ -5,6 +5,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import '../../core/theme/app_colors.dart';
 import '../../data/models/music_models.dart';
 import '../../ui/widgets/glass_app_bar.dart';
+import '../../ui/widgets/section_entrance.dart';
+import '../../ui/widgets/liquid_glass.dart';
 import '../auth/auth_service.dart';
 import '../auth/sign_in_screen.dart';
 import 'music_action_sheets.dart';
@@ -19,19 +21,9 @@ class MusicScreen extends ConsumerWidget {
     return Scaffold(
       appBar: GlassAppBar(
         title: const Text('Music'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.search),
-            onPressed: () => _openSearch(context),
-          ),
-        ],
       ),
       body: _MusicContent(),
     );
-  }
-
-  void _openSearch(BuildContext context, [String? initialQuery]) {
-    showSearch(context: context, delegate: _MusicSearchDelegate(initialQuery: initialQuery));
   }
 }
 
@@ -42,15 +34,37 @@ class _MusicContent extends ConsumerWidget {
     final trendingAsync = ref.watch(trendingTracksProvider);
     final recentAsync = ref.watch(recentlyPlayedProvider);
     final playlistsAsync = ref.watch(featuredPlaylistsProvider);
-    final playerState = ref.watch(musicPlayerProvider);
+    final hasTrack = ref.watch(musicPlayerProvider.select((s) => s.hasTrack));
     final selectedGenre = ref.watch(selectedGenreProvider);
 
     return ListView(
       padding: EdgeInsets.only(
-        bottom: playerState.hasTrack ? 180 : 120,
+        bottom: MediaQuery.paddingOf(context).bottom + (hasTrack ? 180 : 108),
       ),
       children: [
         const SizedBox(height: 8),
+
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: LiquidGlassContainer(
+            radius: 28,
+            borderWidth: 1,
+            borderColor: Theme.of(context).colorScheme.outlineVariant,
+            child: Material(
+              type: MaterialType.transparency,
+              child: ListTile(
+                shape: const StadiumBorder(),
+                leading: Icon(Icons.search_rounded, color: Theme.of(context).colorScheme.primary),
+                title: const Text('Search songs and artists'),
+                onTap: () => showSearch(
+                  context: context,
+                  useRootNavigator: true,
+                  delegate: MusicSearchDelegate(),
+                ),
+              ),
+            ),
+          ),
+        ),
 
         // ── Genre / Category Pills (Frosted Glass & Interactive) ──
         const _GenreChipsRow(),
@@ -125,7 +139,7 @@ class _MusicContent extends ConsumerWidget {
           ),
         ] else ...[
           // Specific Genre Feed (Punjabi, Pop, Hip-Hop, Anime, Lo-Fi, Rock)
-          _GenreFeedSection(genre: selectedGenre),
+          SectionEntrance(key: ValueKey(selectedGenre), child: _GenreFeedSection(genre: selectedGenre)),
         ],
       ],
     );
@@ -173,7 +187,7 @@ class _GenreChipsRow extends ConsumerWidget {
               ref.read(selectedGenreProvider.notifier).state = genre;
             },
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
+              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 200),
               curve: Curves.easeOutCubic,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: isDark
@@ -258,20 +272,20 @@ class _AlbumsAndSinglesRow extends ConsumerWidget {
                                 placeholder: (_, __) => Container(
                                   width: 150,
                                   height: 150,
-                                  color: AppColors.cardDark,
+                                  color: Theme.of(context).colorScheme.surfaceContainerHigh,
                                   child: const Icon(Icons.album, size: 40),
                                 ),
                                 errorWidget: (_, __, ___) => Container(
                                   width: 150,
                                   height: 150,
-                                  color: AppColors.cardDark,
+                                  color: Theme.of(context).colorScheme.surfaceContainerHigh,
                                   child: const Icon(Icons.album, size: 40),
                                 ),
                               )
                             : Container(
                                 width: 150,
                                 height: 150,
-                                color: AppColors.cardDark,
+                                color: Theme.of(context).colorScheme.surfaceContainerHigh,
                                 child: const Icon(Icons.album, size: 40),
                               ),
                       ),
@@ -471,23 +485,25 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Row(
-        children: [
-          Icon(icon, size: 20, color: AppColors.primary),
-          const SizedBox(width: 8),
-          Text(
-            title,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-          ),
-          if (trailing != null) ...[
-            const Spacer(),
-            trailing!,
+    return SectionEntrance(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: AppColors.primary),
+            const SizedBox(width: 8),
+            Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
+            if (trailing != null) ...[
+              const Spacer(),
+              trailing!,
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -559,10 +575,10 @@ class _TrackCard extends ConsumerWidget {
                           width: 150,
                           height: 150,
                           fit: BoxFit.cover,
-                          placeholder: (_, __) => _artPlaceholder(),
-                          errorWidget: (_, __, ___) => _artPlaceholder(),
+                          placeholder: (_, __) => _artPlaceholder(context),
+                          errorWidget: (_, __, ___) => _artPlaceholder(context),
                         )
-                      : _artPlaceholder(),
+                      : _artPlaceholder(context),
                 ),
                 // Glass overlay with play icon on hover
                 Positioned.fill(
@@ -652,12 +668,12 @@ class _TrackCard extends ConsumerWidget {
     );
   }
 
-  Widget _artPlaceholder() {
+  Widget _artPlaceholder(BuildContext context) {
     return Container(
       width: 150,
       height: 150,
       decoration: BoxDecoration(
-        color: AppColors.cardDark,
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(14),
       ),
       child: const Icon(Icons.music_note, size: 40, color: AppColors.primary),
@@ -722,19 +738,19 @@ class _PlaylistGrid extends ConsumerWidget {
                             placeholder: (_, __) => Container(
                               width: 100,
                               height: 120,
-                              color: AppColors.cardDark,
+                              color: Theme.of(context).colorScheme.surfaceContainerHigh,
                             ),
                             errorWidget: (_, __, ___) => Container(
                               width: 100,
                               height: 120,
-                              color: AppColors.cardDark,
+                              color: Theme.of(context).colorScheme.surfaceContainerHigh,
                               child: const Icon(Icons.queue_music, size: 32),
                             ),
                           )
                         : Container(
                             width: 100,
                             height: 120,
-                            color: AppColors.cardDark,
+                            color: Theme.of(context).colorScheme.surfaceContainerHigh,
                             child: const Icon(Icons.queue_music, size: 32),
                           ),
                   ),
@@ -1292,7 +1308,7 @@ void _showPlaylistDetailSheet(BuildContext context, WidgetRef ref, MusicPlaylist
                             : Container(
                                 width: 44,
                                 height: 44,
-                                color: AppColors.cardDark,
+                                color: Theme.of(context).colorScheme.surfaceContainerHigh,
                                 child: const Icon(Icons.music_note, size: 20),
                               ),
                       ),
@@ -1410,136 +1426,145 @@ class _VerticalTrackList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final downloadedMap = ref.watch(downloadedTracksProvider);
-    final progressMap = ref.watch(downloadProgressProvider);
-
     return Column(
-      children: tracks.asMap().entries.map((entry) {
-        final index = entry.key;
-        final track = entry.value;
-        final isDownloaded = downloadedMap.containsKey(track.id);
-        final activeProgress = progressMap[track.id];
-        final isDownloading = activeProgress != null;
+      children: [
+        for (var index = 0; index < tracks.length; index++)
+          _TrackRow(tracks: tracks, index: index),
+      ],
+    );
+  }
+}
 
-        return ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          leading: ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: track.albumArtUrl != null
-                ? CachedNetworkImage(
-                    imageUrl: track.albumArtUrl!,
-                    width: 50,
-                    height: 50,
-                    fit: BoxFit.cover,
-                    placeholder: (_, __) => Container(
-                      width: 50,
-                      height: 50,
-                      color: AppColors.cardDark,
-                    ),
-                    errorWidget: (_, __, ___) => Container(
-                      width: 50,
-                      height: 50,
-                      color: AppColors.cardDark,
-                      child: const Icon(Icons.music_note),
-                    ),
-                  )
-                : Container(
-                    width: 50,
-                    height: 50,
-                    color: AppColors.cardDark,
-                    child: const Icon(Icons.music_note),
-                  ),
-          ),
-          title: Text(
-            track.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
+class _TrackRow extends ConsumerWidget {
+  const _TrackRow({required this.tracks, required this.index});
+  final List<MusicTrack> tracks;
+  final int index;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final track = tracks[index];
+    final colors = Theme.of(context).colorScheme;
+    final isDownloaded = ref.watch(downloadedTracksProvider.select((v) => v.containsKey(track.id)));
+    final activeProgress = ref.watch(downloadProgressProvider.select((v) => v[track.id]));
+    final isDownloading = activeProgress != null;
+
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      leading: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: track.albumArtUrl != null
+            ? CachedNetworkImage(
+                imageUrl: track.albumArtUrl!,
+                width: 50,
+                height: 50,
+                fit: BoxFit.cover,
+                placeholder: (_, __) => Container(
+                  width: 50,
+                  height: 50,
+                  color: colors.surfaceContainerHigh,
                 ),
-          ),
-          subtitle: Row(
-            children: [
-              if (isDownloaded) ...[
-                const Icon(Icons.download_done_rounded, size: 14, color: Color(0xFFFA2D48)),
-                const SizedBox(width: 4),
-              ],
-              if (track.id.startsWith('yt_') || track.codec == 'YouTube Music') ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                  margin: const EdgeInsets.only(right: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.red.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: const Text(
-                    'YT MUSIC',
-                    style: TextStyle(
-                      fontSize: 8.5,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.redAccent,
-                      letterSpacing: 0.3,
-                    ),
-                  ),
+                errorWidget: (_, __, ___) => Container(
+                  width: 50,
+                  height: 50,
+                  color: colors.surfaceContainerHigh,
+                  child: const Icon(Icons.music_note),
                 ),
-              ] else if (track.isLossless) ...[
-                Icon(Icons.hd, size: 14, color: AppColors.primary.withValues(alpha: 0.8)),
-                const SizedBox(width: 4),
-              ],
-              Flexible(
-                child: Text(
-                  track.artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              )
+            : Container(
+                width: 50,
+                height: 50,
+                color: colors.surfaceContainerHigh,
+                child: const Icon(Icons.music_note),
+              ),
+      ),
+      title: Text(
+        track.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+      ),
+      subtitle: Row(
+        children: [
+          if (isDownloaded) ...[
+            const Icon(Icons.download_done_rounded, size: 14, color: Color(0xFFFA2D48)),
+            const SizedBox(width: 4),
+          ],
+          if (track.id.startsWith('yt_') || track.codec == 'YouTube Music') ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              margin: const EdgeInsets.only(right: 6),
+              decoration: BoxDecoration(
+                color: Colors.red.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: const Text(
+                'YT MUSIC',
+                style: TextStyle(
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.redAccent,
+                  letterSpacing: 0.3,
                 ),
               ),
-              Text(
-                '  ·  ${_formatDuration(track.duration)}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+            ),
+          ] else if (track.isLossless) ...[
+            Icon(Icons.hd, size: 14, color: AppColors.primary.withValues(alpha: 0.8)),
+            const SizedBox(width: 4),
+          ],
+          Flexible(
+            child: Text(
+              track.artist,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (isDownloading)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      value: activeProgress > 0.02 ? activeProgress : null,
-                      strokeWidth: 2,
-                      color: const Color(0xFFFA2D48),
-                    ),
-                  ),
-                )
-              else
-                IconButton(
-                  icon: Icon(
-                    isDownloaded ? Icons.download_done_rounded : Icons.download_rounded,
-                    size: 20,
-                    color: isDownloaded ? const Color(0xFFFA2D48) : Colors.white54,
-                  ),
-                  tooltip: 'Download Song',
-                  onPressed: () => showDownloadMusicQualitySheet(context, ref, track),
+          Text(
+            '  ·  ${_formatDuration(track.duration)}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (isDownloading)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  value: activeProgress > 0.02 ? activeProgress : null,
+                  strokeWidth: 2,
+                  color: const Color(0xFFFA2D48),
                 ),
-              IconButton(
-                icon: const Icon(Icons.more_vert, size: 20),
-                onPressed: () => showTrackOptionsSheet(context, ref, track),
               ),
-            ],
+            )
+          else
+            IconButton(
+              icon: Icon(
+                isDownloaded ? Icons.download_done_rounded : Icons.download_rounded,
+                size: 20,
+                color: isDownloaded ? const Color(0xFFFA2D48) : colors.onSurfaceVariant,
+              ),
+              tooltip: 'Download Song',
+              onPressed: () => showDownloadMusicQualitySheet(context, ref, track),
+            ),
+          IconButton(
+            icon: const Icon(Icons.more_vert, size: 20),
+            onPressed: () => showTrackOptionsSheet(context, ref, track),
           ),
-          onTap: () {
-            ref.read(musicPlayerProvider.notifier).playTrack(
-                  track,
-                  queue: tracks,
-                  index: index,
-                );
-          },
-        );
-      }).toList(),
+        ],
+      ),
+      onTap: () {
+        ref.read(musicPlayerProvider.notifier).playTrack(
+              track,
+              queue: tracks,
+              index: index,
+            );
+      },
     );
   }
 
@@ -1677,17 +1702,12 @@ class _SkeletonRow extends StatelessWidget {
 // Music Search Delegate
 // ═══════════════════════════════════════════════════════════════════
 
-class _MusicSearchDelegate extends SearchDelegate<String> {
-  final String? initialQuery;
-
-  _MusicSearchDelegate({this.initialQuery}) {
-    if (initialQuery != null) {
-      query = initialQuery!;
-    }
-  }
+class MusicSearchDelegate extends SearchDelegate<String> {
+  @override
+  String get searchFieldLabel => 'Songs and artists';
 
   @override
-  String get searchFieldLabel => 'Search any song, artist, YouTube Music...';
+  ThemeData appBarTheme(BuildContext context) => Theme.of(context);
 
   static const _popularSearches = [
     'Karan Aujla',
@@ -1726,49 +1746,58 @@ class _MusicSearchDelegate extends SearchDelegate<String> {
 
   @override
   Widget buildSuggestions(BuildContext context) {
-    if (query.isEmpty) {
+    if (query.trim().isEmpty) {
+      final theme = Theme.of(context);
+      final colors = theme.colorScheme;
       return ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
-          Row(
-            children: [
-              const Icon(Icons.trending_up, size: 20, color: AppColors.primary),
-              const SizedBox(width: 8),
-              Text(
-                'Trending Searches',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: _popularSearches.map((s) {
-              return ActionChip(
-                label: Text(s),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                onPressed: () {
-                  query = s;
-                  showResults(context);
-                },
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 32),
-          Center(
-            child: Column(
-              children: [
-                Icon(Icons.youtube_searched_for, size: 48, color: AppColors.primary.withValues(alpha: 0.3)),
-                const SizedBox(height: 12),
-                Text(
-                  'Search millions of tracks across YouTube Music & 320kbps catalog',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.white54),
+          SectionEntrance(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(24),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    colors.primaryContainer,
+                    Color.alphaBlend(colors.tertiary.withValues(alpha: 0.12), colors.surface),
+                  ],
                 ),
-              ],
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.graphic_eq_rounded, color: colors.onPrimaryContainer),
+                    const SizedBox(height: 12),
+                    Text('Explore artists and genres',
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          color: colors.onPrimaryContainer,
+                          fontWeight: FontWeight.w700,
+                        )),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final suggestion in _popularSearches)
+                          ActionChip(
+                            backgroundColor: colors.surface.withValues(alpha: 0.78),
+                            side: BorderSide(color: colors.outlineVariant),
+                            shape: const StadiumBorder(),
+                            label: Text(suggestion),
+                            onPressed: () {
+                              query = suggestion;
+                              showResults(context);
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ],
@@ -1784,7 +1813,8 @@ class _MusicSearchDelegate extends SearchDelegate<String> {
           return const SizedBox.shrink();
         }
 
-        final searchAsync = ref.watch(musicSearchProvider(query));
+        final term = query.trim();
+        final searchAsync = ref.watch(musicSearchProvider(term));
         return searchAsync.when(
           data: (tracks) {
             if (tracks.isEmpty) {
@@ -1798,7 +1828,7 @@ class _MusicSearchDelegate extends SearchDelegate<String> {
                 ),
               );
             }
-            return _VerticalTrackList(tracks: tracks);
+            return _SearchTrackList(key: ValueKey(term), query: term, firstPage: tracks);
           },
           loading: () => const Center(
             child: Padding(
@@ -1809,6 +1839,72 @@ class _MusicSearchDelegate extends SearchDelegate<String> {
           error: (e, _) => Center(child: Text('Error: $e')),
         );
       },
+    );
+  }
+}
+
+class _SearchTrackList extends ConsumerStatefulWidget {
+  const _SearchTrackList({super.key, required this.query, required this.firstPage});
+  final String query;
+  final List<MusicTrack> firstPage;
+
+  @override
+  ConsumerState<_SearchTrackList> createState() => _SearchTrackListState();
+}
+
+class _SearchTrackListState extends ConsumerState<_SearchTrackList> {
+  late List<MusicTrack> _tracks = widget.firstPage;
+  int _nextPage = 2;
+  bool _loading = false;
+  bool _hasMore = true;
+  bool _failed = false;
+
+  Future<void> _loadMore() async {
+    if (_loading || !_hasMore) return;
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
+    try {
+      final page = await ref.read(musicServiceProvider).searchCatalogPage(widget.query, _nextPage);
+      if (!mounted) return;
+      final ids = _tracks.map((t) => t.id).toSet();
+      final additions = page.where((t) => ids.add(t.id)).toList();
+      setState(() {
+        _tracks = [..._tracks, ...additions];
+        _nextPage++;
+        _hasMore = page.isNotEmpty && additions.isNotEmpty;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() {
+        _loading = false;
+        _failed = true;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: (event) {
+          if (event.metrics.extentAfter < 240 && !_failed) _loadMore();
+          return false;
+        },
+        child: ListView.builder(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          itemCount: _tracks.length + (_hasMore ? 1 : 0),
+          itemBuilder: (context, index) {
+            if (index < _tracks.length) return _TrackRow(tracks: _tracks, index: index);
+            return Center(child: _loading
+                ? const Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator())
+                : TextButton(onPressed: _loadMore, child: Text(_failed ? 'Retry loading songs' : 'More songs')));
+          },
+        ),
+      ),
     );
   }
 }

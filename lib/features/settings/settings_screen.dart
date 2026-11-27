@@ -16,6 +16,7 @@ import '../../features/auth/auth_service.dart';
 import '../../features/auth/sign_in_screen.dart';
 import '../../features/music/music_providers.dart';
 import '../../ui/widgets/glass_app_bar.dart';
+import '../../ui/widgets/section_entrance.dart';
 import '../../ui/widgets/liquid_glass.dart';
 
 /// Settings screen for app configuration
@@ -60,8 +61,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         data: (settings) {
           final s = settings ?? AppSettings();
           final ytmAuth = ref.watch(ytMusicAuthProvider);
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 120),
+          final hasTrack = ref.watch(musicPlayerProvider.select((s) => s.hasTrack));
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom +
+                (hasTrack ? 166 : 94)),
+            child: ListView(
+            padding: EdgeInsets.zero,
             children: [
               // ═══════════════════════════════════════════════
               // YouTube Music Account & Playlist Sync
@@ -220,14 +225,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               children: [
                                 Icon(Icons.auto_awesome, color: Colors.white, size: 20),
                                 SizedBox(width: 10),
-                                Text(
-                                  'Live Liquid Glass Effect Preview',
+                                Flexible(child: Text(
+                                  'Glass preview',
                                   style: TextStyle(
                                     color: Colors.white,
                                     fontSize: 13,
                                     fontWeight: FontWeight.w700,
                                   ),
-                                ),
+                                )),
                               ],
                             ),
                           ),
@@ -724,6 +729,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
               const SizedBox(height: 24),
             ],
+          ),
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -738,7 +744,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     switch (mode) {
       case ThemeMode.system: return 'System';
       case ThemeMode.light:  return 'Light';
-      case ThemeMode.dark:   return 'Monochrome (Black & White)';
+      case ThemeMode.dark:   return 'Dark';
     }
   }
 
@@ -1135,56 +1141,48 @@ class _SettingsSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-          child: Text(
-            title,
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.bold,
-                ),
+    return SectionEntrance(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+            child: Text(
+              title,
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Container(
-            decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF0A0A0E)
-                  : Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: isDark
-                  ? null
-                  : [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.04),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Material(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: BorderSide(color: Theme.of(context).dividerColor),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  for (int i = 0; i < children.length; i++) ...[
+                    children[i],
+                    if (i < children.length - 1)
+                      Divider(
+                        height: 1,
+                        indent: 56,
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.06)
+                            : Colors.black.withValues(alpha: 0.06),
                       ),
-                    ],
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                for (int i = 0; i < children.length; i++) ...[
-                  children[i],
-                  if (i < children.length - 1)
-                    Divider(
-                      height: 1,
-                      indent: 56,
-                      color: isDark
-                          ? Colors.white.withValues(alpha: 0.06)
-                          : Colors.black.withValues(alpha: 0.06),
-                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -1242,6 +1240,7 @@ class _SwitchSettingsTile extends StatelessWidget {
       trailing: Switch(
         value: value,
         onChanged: onChanged,
+        activeThumbColor: Theme.of(context).colorScheme.onPrimary,
         activeTrackColor: AppColors.primary,
       ),
       onTap: () => onChanged(!value),

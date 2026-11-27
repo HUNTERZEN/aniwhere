@@ -150,7 +150,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 Text(
                   'Find manga, anime, and novels',
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: AppColors.textSecondaryDark,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                 ),
               ],

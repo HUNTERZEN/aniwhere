@@ -1,10 +1,12 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../features/music/music_providers.dart';
 import '../../core/theme/app_colors.dart';
 
 /// Reusable frosted glass AppBar with thin bottom border and system status bar compatibility
-class GlassAppBar extends StatelessWidget implements PreferredSizeWidget {
+class GlassAppBar extends ConsumerWidget implements PreferredSizeWidget {
   final Widget? title;
   final List<Widget>? actions;
   final PreferredSizeWidget? bottom;
@@ -25,16 +27,21 @@ class GlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    final enabled = ref.watch(liquidGlassProvider);
+    final blur = ref.watch(liquidGlassIntensityProvider);
+    final opacity = ref.watch(liquidGlassOpacityProvider);
 
     return ClipRect(
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        enabled: enabled,
+        filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
         child: AppBar(
-          backgroundColor: isDark
-              ? AppColors.bgDark.withValues(alpha: 0.65)
-              : AppColors.bgLight.withValues(alpha: 0.7),
+          backgroundColor: Theme.of(context).colorScheme.surface.withValues(
+            alpha: enabled ? 0.4 + opacity * 0.6 : 1,
+          ),
           elevation: 0,
           scrolledUnderElevation: 0,
           automaticallyImplyLeading: automaticallyImplyLeading,

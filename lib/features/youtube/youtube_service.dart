@@ -95,11 +95,13 @@ class YouTubeWatchNextData {
   final List<YouTubeVideoItem> relatedVideos;
   final List<YouTubeCommentItem> comments;
   final String commentCountText;
+  final String? createCommentParams;
 
   const YouTubeWatchNextData({
     this.relatedVideos = const [],
     this.comments = const [],
     this.commentCountText = '',
+    this.createCommentParams,
   });
 }
 
@@ -114,6 +116,8 @@ class YouTubeQualityStream {
   final String codec;
   final String videoUrl;
   final String? audioUrl;
+  final int audioLength;
+  final String audioMimeType;
   final bool isMuxed;
   final bool isHls;
   final String userAgent;
@@ -130,6 +134,8 @@ class YouTubeQualityStream {
     this.codec = 'MP4',
     required this.videoUrl,
     this.audioUrl,
+    this.audioLength = 0,
+    this.audioMimeType = 'audio/mp4',
     this.isMuxed = false,
     this.isHls = false,
     this.userAgent =
@@ -137,27 +143,6 @@ class YouTubeQualityStream {
     this.contentLength = 0,
     this.mimeType = 'video/mp4',
   });
-
-  YouTubeQualityStream copyWith({
-    String? audioUrl,
-  }) {
-    return YouTubeQualityStream(
-      label: label,
-      badge: badge,
-      height: height,
-      fps: fps,
-      bitrate: bitrate,
-      itag: itag,
-      codec: codec,
-      videoUrl: videoUrl,
-      audioUrl: audioUrl ?? this.audioUrl,
-      isMuxed: isMuxed,
-      isHls: isHls,
-      userAgent: userAgent,
-      contentLength: contentLength,
-      mimeType: mimeType,
-    );
-  }
 
   String get formatSummary => '${height}p · $codec · itag $itag';
 }
@@ -404,11 +389,11 @@ class YouTubeService {
   Future<List<YouTubeVideoItem>> getCategoryFeed(String category) async {
     await ensureFreshCookies();
 
+    if (category == 'Subscribed' || category == 'Subscriptions') {
+      return isSignedIn ? await _fetchAccountSubscriptionsFeed() : [];
+    }
     if (isSignedIn) {
-      if (category == 'Subscribed' || category == 'Subscriptions') {
-        final subs = await _fetchAccountSubscriptionsFeed();
-        if (subs.isNotEmpty) return subs;
-      } else if (category == 'Watched' || category == 'History') {
+      if (category == 'Watched' || category == 'History') {
         final history = await _fetchAuthenticatedBrowseFeed('FEhistory');
         if (history.isNotEmpty) return history;
         final subs = await _fetchAccountSubscriptionsFeed();
@@ -1212,16 +1197,6 @@ class YouTubeService {
       }(),
     ]);
 
-    // 4. Ensure every adaptive stream has an audioUrl bound so 1080p, 2K, and 4K have full audio
-    if (bestAudioUrl != null && bestAudioUrl!.isNotEmpty) {
-      for (int i = 0; i < qualities.length; i++) {
-        final q = qualities[i];
-        if (!q.isMuxed && (q.audioUrl == null || q.audioUrl!.isEmpty)) {
-          qualities[i] = q.copyWith(audioUrl: bestAudioUrl);
-        }
-      }
-    }
-
     // 5. Fallback: ANDROID_TESTSUITE if qualities is still empty
     if (qualities.isEmpty) {
       try {
@@ -1286,6 +1261,87 @@ class YouTubeService {
     );
   }
 
+  static const _webContext = {
+    'client': {'clientName': 'WEB', 'clientVersion': '2.20250220.01.00', 'hl': 'en'},
+  };
+
+  static Iterable<Map> _objectsNamed(dynamic node, String key) sync* {
+    if (node is Map) {
+      if (node[key] is Map) yield node[key] as Map;
+      for (final child in node.values) {
+        yield* _objectsNamed(child, key);
+      }
+    } else if (node is List) {
+      for (final child in node) {
+        yield* _objectsNamed(child, key);
+      }
+    }
+  }
+
+  static ({String channelId, bool subscribed})? ownerSubscription(dynamic response) {
+    for (final secondary in _objectsNamed(response, 'videoSecondaryInfoRenderer')) {
+      for (final owner in _objectsNamed(secondary['owner'], 'videoOwnerRenderer')) {
+        final id = owner['navigationEndpoint']?['browseEndpoint']?['browseId'];
+        if (id is! String || !id.startsWith('UC')) continue;
+        for (final key in ['subscribeButtonRenderer', 'subscribeButtonViewModel']) {
+          for (final button in _objectsNamed(secondary['subscribeButton'], key)) {
+            final state = button['subscribed'];
+            if (state is bool && (button['channelId'] == null || button['channelId'] == id)) {
+              return (channelId: id, subscribed: state);
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<dynamic> _accountRequest(String path, Map<String, dynamic> body) async {
+    if (!isSignedIn) throw StateError('Sign in to YouTube first.');
+    final result = await _dio.post('$_ytOrigin/youtubei/v1/$path',
+      options: Options(headers: _buildWebHeaders()),
+      data: {'context': _webContext, ...body},
+    );
+    final data = result.data is String ? jsonDecode(result.data) : result.data;
+    if (data is! Map || data['error'] != null ||
+        data['responseContext']?['mainAppWebResponseContext']?['loggedOut'] == true) {
+      throw StateError('YouTube could not confirm your account.');
+    }
+    return data;
+  }
+
+  Future<({String channelId, bool subscribed})?> subscriptionFor(String videoId) async {
+    if (!isSignedIn) return null;
+    return ownerSubscription(await _accountRequest('next', {'videoId': videoId}));
+  }
+
+  Future<void> setSubscription(String channelId, bool subscribed) async {
+    await _accountRequest(
+      subscribed ? 'subscription/subscribe' : 'subscription/unsubscribe',
+      {'channelIds': [channelId]},
+    );
+  }
+
+  Future<void> postComment(String params, String text) async {
+    final result = await _accountRequest('comment/create_comment', {
+      'createCommentParams': params,
+      'commentText': text.trim(),
+    });
+    if (_objectsNamed(result, 'createCommentAction').isEmpty &&
+        _objectsNamed(result, 'commentEntityPayload').isEmpty &&
+        _objectsNamed(result, 'commentRenderer').isEmpty) {
+      throw StateError('YouTube did not confirm this comment. Check the comments before trying again.');
+    }
+  }
+
+  static String? _createCommentParams(dynamic data) {
+    for (final endpoint in _objectsNamed(data, 'createCommentEndpoint')) {
+      final value = endpoint['createCommentParams'];
+      if (value is String && value.isNotEmpty) return value;
+    }
+    return null;
+  }
+
   /// Fetches `More videos` (Watch Next) AND real YouTube `Comments` in parallel
   /// without blocking video stream startup!
   Future<YouTubeWatchNextData> fetchWatchNextAndComments({
@@ -1298,6 +1354,7 @@ class YouTubeService {
     final comments = <YouTubeCommentItem>[];
     String commentCountText = '';
     String? commentContinuationToken;
+    String? createCommentParams;
 
     // 1. Query YouTube InnerTube `next` endpoint for Watch Next + comment continuation token
     try {
@@ -1320,6 +1377,7 @@ class YouTubeService {
           res.data is String ? jsonDecode(res.data as String) : res.data;
       if (data is Map) {
         _extractVideoRenderers(data, related, seenIds, maxCount: 20);
+        createCommentParams = _createCommentParams(data);
         commentContinuationToken = _findCommentContinuationToken(data);
         commentCountText = _findCommentCountText(data);
       }
@@ -1348,6 +1406,7 @@ class YouTubeService {
             final dynamic cData =
                 cRes.data is String ? jsonDecode(cRes.data as String) : cRes.data;
             if (cData is Map) {
+              createCommentParams ??= _createCommentParams(cData);
               _extractComments(cData, comments);
             }
           } catch (_) {}
@@ -1375,6 +1434,7 @@ class YouTubeService {
     return YouTubeWatchNextData(
       relatedVideos: related,
       comments: comments,
+      createCommentParams: createCommentParams,
       commentCountText:
           commentCountText.isNotEmpty ? commentCountText : (comments.isNotEmpty ? '${comments.length}+' : ''),
     );
@@ -1565,6 +1625,8 @@ class YouTubeService {
 
     // 1. Extract Best Audio Stream (prefer m4a/mp4 high bitrate for crisp sync)
     String? clientBestAudio;
+    var audioLength = 0;
+    var audioMime = 'audio/mp4';
     final adaptive = streamingData['adaptiveFormats'];
     if (adaptive is List) {
       int bestScore = 0;
@@ -1578,6 +1640,8 @@ class YouTubeService {
         if (br + mp4Bonus > bestScore) {
           bestScore = br + mp4Bonus;
           clientBestAudio = url;
+          audioLength = int.tryParse(f['contentLength'].toString()) ?? 0;
+          audioMime = mime.split(';').first;
         }
       }
     }
@@ -1618,7 +1682,7 @@ class YouTubeService {
     }
 
     // 3. Extract All Adaptive Video Resolutions from 144p up to 2160p (4K) & 4320p (8K)
-    if (adaptive is List) {
+    if (adaptive is List && clientBestAudio != null) {
       final bestByHeight = <int, YouTubeQualityStream>{};
       for (final f in adaptive) {
         if (f is! Map) continue;
@@ -1646,10 +1710,12 @@ class YouTubeService {
           codec: codecName,
           videoUrl: url,
           audioUrl: clientBestAudio,
+          audioLength: audioLength,
+          audioMimeType: audioMime,
           isMuxed: false,
           userAgent: userAgent,
           contentLength: clen,
-          mimeType: mime,
+          mimeType: mime.split(';').first,
         );
 
         final existing = bestByHeight[height];

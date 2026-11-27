@@ -354,11 +354,14 @@ class MusicService {
           t.album.toLowerCase().contains(lower);
     }).toList();
 
-    return matched.isNotEmpty ? matched : _curatedTracks;
+    return matched;
   }
 
+  Future<List<MusicTrack>> searchCatalogPage(String query, int page) =>
+      _searchCatalog(query, page: page);
+
   /// Search primary 320kbps audio catalog
-  Future<List<MusicTrack>> _searchCatalog(String query) async {
+  Future<List<MusicTrack>> _searchCatalog(String query, {int page = 1}) async {
     try {
       final response = await _dio.get(
         '',
@@ -368,7 +371,7 @@ class MusicService {
           '_marker': '0',
           'api_version': '4',
           'ctx': 'android',
-          'p': '1',
+          'p': page.toString(),
           'n': '20',
           'q': query.trim(),
         },
@@ -390,7 +393,9 @@ class MusicService {
 
         return tracks;
       }
-    } catch (_) {}
+    } catch (_) {
+      if (page > 1) rethrow;
+    }
     return [];
   }
 

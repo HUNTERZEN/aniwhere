@@ -149,7 +149,7 @@ class _SourceBrowseScreenState extends ConsumerState<SourceBrowseScreen>
           Text(
             'Enter a title to search',
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: AppColors.textSecondaryDark,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
         ],

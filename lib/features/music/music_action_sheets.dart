@@ -1,4 +1,4 @@
-import 'dart:ui';
+import '../../core/widgets/glass_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,9 +12,6 @@ import 'music_providers.dart';
 void showTrackOptionsSheet(BuildContext context, WidgetRef ref, MusicTrack track) {
   final isLiked = ref.read(likedSongsProvider).contains(track.id);
   final isDark = Theme.of(context).brightness == Brightness.dark;
-  final useGlass = ref.read(liquidGlassProvider);
-  final intensity = ref.read(liquidGlassIntensityProvider);
-  final opacity = ref.read(liquidGlassOpacityProvider);
 
   showModalBottomSheet(
     context: context,
@@ -23,16 +20,9 @@ void showTrackOptionsSheet(BuildContext context, WidgetRef ref, MusicTrack track
     isScrollControlled: true,
     builder: (ctx) => ClipRRect(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: useGlass ? intensity : 0.01,
-          sigmaY: useGlass ? intensity : 0.01,
-        ),
+      child: GlassBackdrop(
         child: Container(
           decoration: BoxDecoration(
-            color: isDark
-                ? Colors.black.withValues(alpha: opacity.clamp(0.58, 0.72))
-                : Colors.white.withValues(alpha: opacity.clamp(0.78, 0.88)),
             borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
             border: Border(
               top: BorderSide(
@@ -248,13 +238,9 @@ void showAddToPlaylistSheet(BuildContext context, WidgetRef ref, MusicTrack trac
 
         return ClipRRect(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+          child: GlassBackdrop(
             child: Container(
               decoration: BoxDecoration(
-                color: isDark
-                    ? Colors.black.withValues(alpha: 0.64)
-                    : Colors.white.withValues(alpha: 0.84),
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
                 border: Border(
                   top: BorderSide(
@@ -451,7 +437,7 @@ void showCreatePlaylistDialog(BuildContext context, WidgetRef ref, {MusicTrack? 
 
 /// Quality selector bottom sheet
 void showQualitySheet(BuildContext context, WidgetRef ref) {
-  final current = ref.watch(audioQualityWifiProvider);
+  final current = ref.read(audioQualityWifiProvider);
   final isDark = Theme.of(context).brightness == Brightness.dark;
 
   showModalBottomSheet(
@@ -460,13 +446,9 @@ void showQualitySheet(BuildContext context, WidgetRef ref) {
     backgroundColor: Colors.transparent,
     builder: (ctx) => ClipRRect(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+      child: GlassBackdrop(
         child: Container(
           decoration: BoxDecoration(
-            color: isDark
-                ? Colors.black.withValues(alpha: 0.64)
-                : Colors.white.withValues(alpha: 0.84),
             borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
             border: Border(
               top: BorderSide(
@@ -704,14 +686,10 @@ void showPlaylistDetailSheet(BuildContext context, WidgetRef ref, MusicPlaylist 
 
         return ClipRRect(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+          child: GlassBackdrop(
             child: Container(
               height: MediaQuery.of(context).size.height * 0.85,
               decoration: BoxDecoration(
-                color: isDark
-                    ? Colors.black.withValues(alpha: 0.68)
-                    : Colors.white.withValues(alpha: 0.86),
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
                 border: Border(
                   top: BorderSide(
@@ -1058,9 +1036,6 @@ class _ActionTile extends StatelessWidget {
 /// Modal bottom sheet to select download quality (Lossless, High, Low) and download music
 void showDownloadMusicQualitySheet(BuildContext context, WidgetRef ref, MusicTrack track) {
   final isDark = Theme.of(context).brightness == Brightness.dark;
-  final useGlass = ref.read(liquidGlassProvider);
-  final intensity = ref.read(liquidGlassIntensityProvider);
-  final opacity = ref.read(liquidGlassOpacityProvider);
 
   showModalBottomSheet(
     context: context,
@@ -1078,16 +1053,9 @@ void showDownloadMusicQualitySheet(BuildContext context, WidgetRef ref, MusicTra
 
         return ClipRRect(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(
-              sigmaX: useGlass ? intensity : 0.01,
-              sigmaY: useGlass ? intensity : 0.01,
-            ),
+          child: GlassBackdrop(
             child: Container(
               decoration: BoxDecoration(
-                color: isDark
-                    ? Colors.black.withValues(alpha: opacity.clamp(0.58, 0.72))
-                    : Colors.white.withValues(alpha: opacity.clamp(0.78, 0.88)),
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
                 border: Border(
                   top: BorderSide(
