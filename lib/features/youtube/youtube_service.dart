@@ -1006,7 +1006,7 @@ class YouTubeService {
   /// Fast stream resolution for immediate playback on first tap!
   /// Queries `ANDROID_VR` (`Oculus Quest 3`) + `IOS` (`iPhone16,2`) in parallel so every video
   /// (including brand-new uploads, 1080p, 1440p 2K, and 2160p 4K) resolves on the first attempt!
-  Future<YouTubeResolvedVideo> resolveVideo(YouTubeVideoItem video) async {
+  Future<YouTubeResolvedVideo> resolveVideo(YouTubeVideoItem video, {void Function(YouTubeResolvedVideo)? onAvailable}) async {
     final qualities = <YouTubeQualityStream>[];
     String? bestAudioUrl;
     String audioUa = _vrUserAgent;
@@ -1020,6 +1020,22 @@ class YouTubeService {
       if (c.isNotEmpty) resolvedChannel = c;
       if (v.isNotEmpty) resolvedViews = v;
       if (d.isNotEmpty) resolvedDesc = d;
+    }
+
+    YouTubeResolvedVideo snapshot() => YouTubeResolvedVideo(
+      videoId: video.videoId,
+      title: resolvedTitle,
+      channelName: resolvedChannel,
+      viewCountText: resolvedViews,
+      description: resolvedDesc,
+      qualities: List.unmodifiable(qualities),
+      bestAudioUrl: bestAudioUrl,
+      audioUserAgent: audioUa,
+      relatedVideos: const [],
+    );
+
+    void publish() {
+      if (qualities.isNotEmpty) onAvailable?.call(snapshot());
     }
 
     // Run ANDROID_VR, IOS, and ANDROID (format 18) in parallel for 100% reliable 4K/2K/1080p + sound
@@ -1079,7 +1095,7 @@ class YouTubeService {
             },
           );
         } catch (_) {}
-      }(),
+      }().whenComplete(publish),
 
       // 2. IOS Client (provides direct unthrottled 2160p 4K, 1440p 2K, 1080p, 720p adaptive streams)
       () async {
@@ -1125,7 +1141,7 @@ class YouTubeService {
             },
           );
         } catch (_) {}
-      }(),
+      }().whenComplete(publish),
 
       // 3. ANDROID Client (provides guaranteed format 18 muxed 360p with zero bot checks + universal audio stream)
       () async {
@@ -1194,7 +1210,7 @@ class YouTubeService {
             }
           }
         } catch (_) {}
-      }(),
+      }().whenComplete(publish),
     ]);
 
     // 5. Fallback: ANDROID_TESTSUITE if qualities is still empty
@@ -1248,17 +1264,7 @@ class YouTubeService {
       return b.bitrate.compareTo(a.bitrate);
     });
 
-    return YouTubeResolvedVideo(
-      videoId: video.videoId,
-      title: resolvedTitle,
-      channelName: resolvedChannel,
-      viewCountText: resolvedViews,
-      description: resolvedDesc,
-      qualities: qualities,
-      bestAudioUrl: bestAudioUrl,
-      audioUserAgent: audioUa,
-      relatedVideos: const [],
-    );
+    return snapshot();
   }
 
   static const _webContext = {

@@ -62,11 +62,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           final s = settings ?? AppSettings();
           final ytmAuth = ref.watch(ytMusicAuthProvider);
           final hasTrack = ref.watch(musicPlayerProvider.select((s) => s.hasTrack));
-          return Padding(
+          return ListView(
             padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom +
                 (hasTrack ? 166 : 94)),
-            child: ListView(
-            padding: EdgeInsets.zero,
             children: [
               // ═══════════════════════════════════════════════
               // YouTube Music Account & Playlist Sync
@@ -729,7 +727,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
               const SizedBox(height: 24),
             ],
-          ),
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),

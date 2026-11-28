@@ -1,5 +1,9 @@
 package com.aniwhere.aniwhere
 
+import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.util.Rational
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -41,6 +45,38 @@ class MainActivity : FlutterActivity() {
     private var lastArtUrl: String? = null
     private var lastBitmap: Bitmap? = null
 
+    private var youtubePipChannel: MethodChannel? = null
+    private var youtubePlaying = false
+
+    private fun supportsVideoPip() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.O)
+    private fun videoPipParams(): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(youtubePlaying)
+        return builder.build()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (youtubePlaying && supportsVideoPip() && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            enterPictureInPictureMode(videoPipParams())
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(active: Boolean, config: Configuration) {
+        super.onPictureInPictureModeChanged(active, config)
+        youtubePipChannel?.invokeMethod("modeChanged", active)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (youtubePlaying && !(supportsVideoPip() && isInPictureInPictureMode)) {
+            youtubePipChannel?.invokeMethod("stopVisiblePlayback", null)
+        }
+    }
+
     private val actionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
@@ -56,6 +92,17 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+
+        youtubePipChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.aniwhere/youtube_pip")
+        youtubePipChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "playing") {
+                youtubePlaying = call.arguments == true
+                if (supportsVideoPip()) setPictureInPictureParams(videoPipParams())
+                result.success(null)
+            } else {
+                result.notImplemented()
+            }
+        }
 
         // Initialize Android system MediaSession for notification drawer and device capsule
         mediaSession = MediaSession(this, "AniwhereMusicSession").apply {

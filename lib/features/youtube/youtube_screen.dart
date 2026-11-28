@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui';
+import 'dart:io' show Platform;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -25,6 +27,8 @@ import 'youtube_stream_proxy.dart';
 final youtubeServiceProvider = Provider<YouTubeService>((ref) {
   return YouTubeService();
 });
+
+final youtubeSystemPipProvider = StateProvider<bool>((ref) => false);
 
 final selectedYouTubeCategoryProvider = StateProvider<String>((ref) => 'All');
 
@@ -1052,13 +1056,34 @@ class _YouTubeDraggablePlayerOverlayState
   Timer? _startupTimer;
   StreamSubscription<String>? _errorSub;
   int _attempt = 0;
+  int _loadGeneration = 0;
+  bool _usingProxy = false;
+  Duration? _requestedPosition;
   bool _awaitingPlayback = false;
   bool _manualQuality = false;
   final _triedStreams = <String>{};
 
+  static const _pip = MethodChannel('com.aniwhere/youtube_pip');
+
+  Future<void> _setPipEligible(bool playing) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _pip.invokeMethod<void>('playing', playing);
+    } on MissingPluginException {
+      // Widget tests and builds without the Android host.
+    } on PlatformException {
+      // The device may disable picture-in-picture.
+    }
+  }
+
   void _streamFailed(int attempt) {
     if (!mounted || attempt != _attempt || _loadedVideo == null || _hasError) return;
     _startupTimer?.cancel();
+    final selected = _selectedQuality;
+    if (_awaitingPlayback && !_usingProxy && selected != null && !selected.isMuxed) {
+      _openQualityStream(selected, resumeAt: _requestedPosition, manual: _manualQuality, useProxy: true);
+      return;
+    }
     if (_awaitingPlayback && !_manualQuality) {
       final choices = _resolvedData?.qualities ?? const <YouTubeQualityStream>[];
       for (final next in [...choices.where((q) => q.isHls), ...choices.where((q) => q.isMuxed), ...choices]) {
@@ -1081,6 +1106,16 @@ class _YouTubeDraggablePlayerOverlayState
   @override
   void initState() {
     super.initState();
+    if (Platform.isAndroid) {
+      _pip.setMethodCallHandler((call) async {
+        if (!mounted) return;
+        if (call.method == 'modeChanged') {
+          ref.read(youtubeSystemPipProvider.notifier).state = call.arguments == true;
+        } else if (call.method == 'stopVisiblePlayback') {
+          await _videoPlayer?.pause();
+        }
+      });
+    }
     _expandController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 300),
@@ -1104,6 +1139,8 @@ class _YouTubeDraggablePlayerOverlayState
   void dispose() {
     _hideControlsTimer?.cancel();
     _startupTimer?.cancel();
+    _setPipEligible(false);
+    if (Platform.isAndroid) _pip.setMethodCallHandler(null);
     _disposePlayer();
     _expandController.dispose();
     super.dispose();
@@ -1129,7 +1166,10 @@ class _YouTubeDraggablePlayerOverlayState
       if (mounted && dur.inSeconds > 0) setState(() => _duration = dur);
     });
     _playingSub = _videoPlayer!.stream.playing.listen((playing) {
-      if (mounted) setState(() => _isPlaying = playing);
+      if (mounted) {
+        setState(() => _isPlaying = playing);
+        _setPipEligible(playing && _loadedVideo != null && !_hasError);
+      }
     });
     _bufferingSub = _videoPlayer!.stream.buffering.listen((buf) {
       if (mounted) setState(() => _isBuffering = buf);
@@ -1161,6 +1201,7 @@ class _YouTubeDraggablePlayerOverlayState
   }
 
   Future<void> _loadAndPlayVideo(YouTubeVideoItem video) async {
+    final generation = ++_loadGeneration;
     final load = ++_attempt;
     _startupTimer?.cancel();
     _manualQuality = false;
@@ -1199,55 +1240,44 @@ class _YouTubeDraggablePlayerOverlayState
       }
     });
 
-    late final YouTubeResolvedVideo resolved;
+    void accept(YouTubeResolvedVideo data) {
+      if (!mounted || generation != _loadGeneration || _loadedVideo?.videoId != video.videoId) return;
+      setState(() => _resolvedData = data);
+      if (data.qualities.isEmpty || _selectedQuality != null) return;
+      final first = data.qualities.firstWhere((q) => q.isMuxed, orElse: () =>
+          data.qualities.firstWhere((q) => q.height >= 720 && q.height <= 1080,
+              orElse: () => data.qualities.first));
+      setState(() => _isResolving = false);
+      _openQualityStream(first);
+      _scheduleHideControls();
+    }
+
     try {
-      resolved = await service.resolveVideo(video).timeout(const Duration(seconds: 20));
+      final data = await service.resolveVideo(video, onAvailable: accept)
+          .timeout(const Duration(seconds: 22));
+      accept(data);
+      if (data.qualities.isEmpty) _streamFailed(load);
     } catch (_) {
       _streamFailed(load);
-      return;
-    }
-    if (load != _attempt) return;
-    if (!mounted || _loadedVideo?.videoId != video.videoId) return;
-
-    if (resolved.qualities.isEmpty) {
-      setState(() {
-        _isResolving = false;
-        _hasError = true;
-      });
-      return;
     }
 
-    // Pick fast direct muxed stream first for instant sub-second start, or 1080p/720p adaptive
-    YouTubeQualityStream initialStream = resolved.qualities.firstWhere(
-      (q) => q.isMuxed && !q.isHls,
-      orElse: () => resolved.qualities.firstWhere(
-        (q) => q.height <= 1080,
-        orElse: () => resolved.qualities.first,
-      ),
-    );
-
-    setState(() {
-      _resolvedData = resolved;
-      _selectedQuality = initialStream;
-      _isResolving = false;
-    });
-
-    await _openQualityStream(initialStream);
-    _scheduleHideControls();
   }
 
   Future<void> _openQualityStream(
     YouTubeQualityStream stream, {
     Duration? resumeAt,
     bool manual = false,
+    bool useProxy = false,
   }) async {
     if (_videoPlayer == null) return;
     _manualQuality = manual;
+    _usingProxy = useProxy;
+    _requestedPosition = resumeAt;
     final attempt = ++_attempt;
     _triedStreams.add(stream.videoUrl);
     _awaitingPlayback = true;
     _startupTimer?.cancel();
-    _startupTimer = Timer(Duration(seconds: manual ? 30 : 12), () => _streamFailed(attempt));
+    _startupTimer = Timer(Duration(seconds: useProxy ? 16 : 8), () => _streamFailed(attempt));
     try {
       setState(() {
         _selectedQuality = stream;
@@ -1258,26 +1288,27 @@ class _YouTubeDraggablePlayerOverlayState
       String playUrl = stream.videoUrl;
       // Route through local chunking proxy for iOS/adaptive streams to avoid HTTP 403 Forbidden
       if (!stream.isMuxed) {
-        final videoUrl = await YouTubeStreamProxy().getProxyUrl(
-          remoteUrl: stream.videoUrl,
-          userAgent: stream.userAgent,
-          totalLength: stream.contentLength,
-          mimeType: stream.mimeType,
-        );
-        final audioUrl = await YouTubeStreamProxy().getProxyUrl(
-          remoteUrl: stream.audioUrl!,
-          userAgent: stream.userAgent,
-          totalLength: stream.audioLength,
-          mimeType: stream.audioMimeType,
-        );
-        // Both loopback URLs are ASCII and contain no EDL delimiters.
-        playUrl = 'edl://!no_clip;$videoUrl;!new_stream;!no_clip;$audioUrl';
+        var videoUrl = stream.videoUrl;
+        var audioUrl = stream.audioUrl!;
+        if (useProxy) {
+          videoUrl = await YouTubeStreamProxy().getProxyUrl(
+            remoteUrl: videoUrl, userAgent: stream.userAgent,
+            totalLength: stream.contentLength, mimeType: stream.mimeType,
+          );
+          audioUrl = await YouTubeStreamProxy().getProxyUrl(
+            remoteUrl: audioUrl, userAgent: stream.userAgent,
+            totalLength: stream.audioLength, mimeType: stream.audioMimeType,
+          );
+        }
+        String edlSource(String url) => '%${utf8.encode(url).length}%$url';
+        playUrl = 'edl://!no_clip;${edlSource(videoUrl)};!new_stream;!no_clip;${edlSource(audioUrl)}';
       }
 
       if (!mounted || attempt != _attempt) return;
       await _videoPlayer!.open(
         Media(
           playUrl,
+          start: resumeAt,
           httpHeaders: {
             'User-Agent': stream.userAgent,
           },
@@ -1288,10 +1319,6 @@ class _YouTubeDraggablePlayerOverlayState
       if (!mounted || attempt != _attempt) return;
       await _videoPlayer!.setRate(_playbackSpeed);
 
-      if (resumeAt != null && resumeAt.inSeconds > 1) {
-        await Future.delayed(const Duration(milliseconds: 220));
-        if (mounted && attempt == _attempt) await _videoPlayer?.seek(resumeAt);
-      }
     } catch (_) {
       _streamFailed(attempt);
     }
@@ -1615,6 +1642,7 @@ class _YouTubeDraggablePlayerOverlayState
         _loadAndPlayVideo(next);
       } else if (next == null) {
         _attempt++;
+        _setPipEligible(false);
         _startupTimer?.cancel();
         _videoPlayer?.stop();
         _loadedVideo = null;
@@ -1643,6 +1671,14 @@ class _YouTubeDraggablePlayerOverlayState
 
     if (activeVideo == null) {
       return const SizedBox.shrink();
+    }
+
+    if (ref.watch(youtubeSystemPipProvider) && _videoController != null) {
+      return Positioned.fill(child: ColoredBox(
+        color: Colors.black,
+        child: Video(controller: _videoController!, controls: NoVideoControls,
+            pauseUponEnteringBackgroundMode: false),
+      ));
     }
 
     final mq = MediaQuery.of(context);
@@ -1748,6 +1784,7 @@ class _YouTubeDraggablePlayerOverlayState
         children: [
           if (_videoController != null && !_hasError && !_awaitingPlayback)
             Video(
+              pauseUponEnteringBackgroundMode: !Platform.isAndroid,
               controller: _videoController!,
               fit: BoxFit.cover,
               controls: NoVideoControls,
@@ -1889,7 +1926,8 @@ class _YouTubeDraggablePlayerOverlayState
                 ? Transform.scale(
                     scale: _videoZoom,
                     child: Video(
-                      controller: _videoController!,
+                      pauseUponEnteringBackgroundMode: !Platform.isAndroid,
+              controller: _videoController!,
                       fit: _videoFit,
                       controls: NoVideoControls,
                     ),
@@ -1937,7 +1975,15 @@ class _YouTubeDraggablePlayerOverlayState
                   Wrap(
                     alignment: WrapAlignment.center,
                     children: [
-                      TextButton(onPressed: () => _loadAndPlayVideo(video), child: const Text('Retry')),
+                      TextButton(onPressed: () {
+                        if (_manualQuality && _selectedQuality != null) {
+                          _openQualityStream(_selectedQuality!, resumeAt: _requestedPosition, manual: true);
+                        } else {
+                          _loadAndPlayVideo(video);
+                        }
+                      }, child: const Text('Retry')),
+                      if (_resolvedData?.qualities.isNotEmpty == true)
+                        TextButton(onPressed: _showQualityPickerSheet, child: const Text('Quality')),
                       TextButton(onPressed: () => launchUrl(
                         Uri.https('www.youtube.com', '/watch', {'v': video.videoId}),
                         mode: LaunchMode.externalApplication,

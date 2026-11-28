@@ -30,6 +30,7 @@ class HomeScreen extends ConsumerWidget {
     final hasTrack = ref.watch(musicPlayerProvider.select((s) => s.hasTrack));
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final isBarVisible = ref.watch(isBottomBarVisibleProvider);
+    final systemPip = ref.watch(youtubeSystemPipProvider);
     final activeYtVideo = ref.watch(activeYouTubeVideoProvider);
     final ytExpandProgress = ref.watch(ytExpandProgressProvider);
 
@@ -53,7 +54,7 @@ class HomeScreen extends ConsumerWidget {
       body: Stack(
         clipBehavior: Clip.none,
         children: [
-          child,
+          Offstage(offstage: systemPip, child: child),
 
           // Floating Music Mini Player stays cleanly above the 5-tab Liquid Glass bar
           if (hasTrack && activeYtVideo == null)
@@ -79,7 +80,7 @@ class HomeScreen extends ConsumerWidget {
 
           // Bottom Liquid Glass Navigation Bar placed directly in Stack (no Opacity layer)
           // Slides down smoothly as the YouTube player expands to fullscreen, and glides back up as it minimizes!
-          Positioned(
+          if (!systemPip) Positioned(
             left: 0,
             right: 0,
             bottom: -(navBottomMargin + _navBarHeight + 24.0) * ytExpandProgress,
