@@ -10,11 +10,11 @@ import 'package:aniwhere/features/music/music_screen.dart';
 import 'package:aniwhere/ui/widgets/glass_app_bar.dart';
 import 'package:aniwhere/ui/widgets/pressable.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/gestures.dart';
 import 'package:go_router/go_router.dart';
 import 'package:aniwhere/ui/screens/home_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' hide GlassAppBar;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:aniwhere/core/services/settings_storage.dart';
 
@@ -60,7 +60,7 @@ void main() {
     await SettingsStorage.init();
   });
 
-  testWidgets('Hover previews a tab and a tap opens its section', (tester) async {
+  testWidgets('GlassTabBar renders all tabs and a tap opens its section', (tester) async {
     final router = GoRouter(routes: [
       ShellRoute(
         builder: (_, state, child) => HomeScreen(child: child),
@@ -74,21 +74,23 @@ void main() {
       ),
     ]);
     addTearDown(router.dispose);
-    await tester.pumpWidget(ProviderScope(child: MaterialApp.router(routerConfig: router)));
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: Offset.zero);
-    await mouse.moveTo(tester.getCenter(find.text('Music')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byType(RawMagnifier), findsOneWidget);
-    expect(find.text('Section /'), findsOneWidget);
-    await mouse.moveTo(Offset.zero);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp.router(
+          routerConfig: router,
+          builder: (context, child) => LiquidGlassWidgets.wrap(
+            brightnessResolver: Theme.maybeBrightnessOf,
+            child: child!,
+          ),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
-    expect(find.byType(RawMagnifier), findsNothing);
-    await tester.tap(find.text('Music'));
+    expect(find.byType(GlassTabBar), findsOneWidget);
+    expect(find.text('Section /'), findsOneWidget);
+    await tester.tap(find.text('Music').first);
     await tester.pumpAndSettle();
     expect(find.text('Section /music'), findsOneWidget);
-    await mouse.removePointer();
   });
 
   testWidgets('custom controls release their press when scrolling wins', (tester) async {

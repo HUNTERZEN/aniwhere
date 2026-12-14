@@ -4,6 +4,7 @@ import 'package:flutter/material.dart' hide ThemeMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dynamic_color/dynamic_color.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'core/theme/app_theme.dart';
@@ -21,6 +22,9 @@ void main() async {
 
   // Initialize media_kit for audio and video playback
   MediaKit.ensureInitialized();
+
+  // Initialize iOS 26/27 Liquid Glass shaders
+  await LiquidGlassWidgets.initialize();
 
   // Set preferred orientations
   await SystemChrome.setPreferredOrientations([
@@ -86,7 +90,10 @@ class AniwhereApp extends ConsumerWidget {
           themeAnimationDuration: reduceMotion ? Duration.zero : kThemeAnimationDuration,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),
-            child: child!,
+            child: LiquidGlassWidgets.wrap(
+              brightnessResolver: Theme.maybeBrightnessOf,
+              child: child!,
+            ),
           ),
           // Router configuration
           routerConfig: AppRouter.router,

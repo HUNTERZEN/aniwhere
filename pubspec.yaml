@@ -27,6 +27,9 @@ dependencies:
   cached_network_image: ^3.4.1
   cupertino_icons: ^1.0.8
   google_fonts: ^6.2.1
+  liquid_glass_widgets:
+    git:
+      url: https://github.com/sdegenaar/liquid_glass_widgets.git
   
   # Video Player (requires libmpv on Linux: sudo pacman -S mpv)
   media_kit: ^1.1.11
