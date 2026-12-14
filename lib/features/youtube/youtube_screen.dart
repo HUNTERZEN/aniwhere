@@ -1068,6 +1068,8 @@ class _YouTubeDraggablePlayerOverlayState
   final _triedStreams = <String>{};
 
   static const _pip = MethodChannel('com.aniwhere/youtube_pip');
+  final GlobalKey _videoWidgetKey = GlobalKey();
+  DateTime _lastMediaSync = DateTime.fromMillisecondsSinceEpoch(0);
 
   Future<void> _setPipEligible(bool playing) async {
     if (!Platform.isAndroid) return;
@@ -1077,6 +1079,40 @@ class _YouTubeDraggablePlayerOverlayState
       // Widget tests and builds without the Android host.
     } on PlatformException {
       // The device may disable picture-in-picture.
+    }
+  }
+
+  Future<void> _syncMediaNotification({bool force = false}) async {
+    if (!Platform.isAndroid) return;
+    final video = _loadedVideo;
+    if (video == null) return;
+    final now = DateTime.now();
+    if (!force && now.difference(_lastMediaSync).inMilliseconds < 900) return;
+    _lastMediaSync = now;
+    try {
+      await _pip.invokeMethod<void>('updateMedia', {
+        'title': video.title,
+        'artist': video.channelName,
+        'artUrl': video.thumbnailUrl,
+        'isPlaying': _isPlaying,
+        'position': _position.inMilliseconds,
+        'duration': _duration.inMilliseconds,
+      });
+    } on MissingPluginException {
+      // Widget tests and builds without the Android host.
+    } on PlatformException {
+      // Notification unavailable.
+    }
+  }
+
+  Future<void> _stopMediaNotification() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _pip.invokeMethod<void>('stopMedia');
+    } on MissingPluginException {
+      // Ignore in widget tests.
+    } on PlatformException {
+      // Ignore.
     }
   }
 
@@ -1119,8 +1155,39 @@ class _YouTubeDraggablePlayerOverlayState
         if (!mounted) return;
         if (call.method == 'modeChanged') {
           ref.read(youtubeSystemPipProvider.notifier).state = call.arguments == true;
-        } else if (call.method == 'stopVisiblePlayback') {
-          await _videoPlayer?.pause();
+        } else if (call.method == 'mediaAction') {
+          final map = call.arguments as Map?;
+          final action = map?['action']?.toString();
+          switch (action) {
+            case 'play':
+              await _videoPlayer?.play();
+              await _syncMediaNotification(force: true);
+              break;
+            case 'pause':
+              await _videoPlayer?.pause();
+              await _syncMediaNotification(force: true);
+              break;
+            case 'seek':
+              final arg = map?['arg'] as Map?;
+              final posMs = (arg?['position'] as num?)?.toInt();
+              if (posMs != null) {
+                await _videoPlayer?.seek(Duration(milliseconds: posMs));
+                await _syncMediaNotification(force: true);
+              }
+              break;
+            case 'next':
+              final nextVid = _watchNextData?.relatedVideos.isNotEmpty == true
+                  ? _watchNextData!.relatedVideos.first
+                  : null;
+              if (nextVid != null && mounted) {
+                ref.read(activeYouTubeVideoProvider.notifier).state = nextVid;
+              }
+              break;
+            case 'previous':
+              await _videoPlayer?.seek(Duration.zero);
+              await _syncMediaNotification(force: true);
+              break;
+          }
         }
       });
     }
@@ -1149,6 +1216,7 @@ class _YouTubeDraggablePlayerOverlayState
     _startupTimer?.cancel();
     _progressTimer?.cancel();
     _setPipEligible(false);
+    _stopMediaNotification();
     if (Platform.isAndroid) _pip.setMethodCallHandler(null);
     _disposePlayer();
     _expandController.dispose();
@@ -1184,6 +1252,7 @@ class _YouTubeDraggablePlayerOverlayState
         _watchForStall();
       }
       setState(() => _position = pos);
+      _syncMediaNotification();
     });
     _errorSub = _videoPlayer!.stream.error.listen((_) {
       // mpv also reports failed reads ahead of the playhead. Keep playing
@@ -1193,7 +1262,10 @@ class _YouTubeDraggablePlayerOverlayState
       }
     });
     _durSub = _videoPlayer!.stream.duration.listen((dur) {
-      if (mounted && dur.inSeconds > 0) setState(() => _duration = dur);
+      if (mounted && dur.inSeconds > 0) {
+        setState(() => _duration = dur);
+        _syncMediaNotification(force: true);
+      }
     });
     _playingSub = _videoPlayer!.stream.playing.listen((playing) {
       if (mounted) {
@@ -1207,6 +1279,7 @@ class _YouTubeDraggablePlayerOverlayState
         }
         _watchForStall();
         _setPipEligible(playing && _loadedVideo != null && !_hasError);
+        _syncMediaNotification(force: true);
       }
     });
     _bufferingSub = _videoPlayer!.stream.buffering.listen((buf) {
@@ -1662,7 +1735,23 @@ class _YouTubeDraggablePlayerOverlayState
             ),
           )
         else
-          ...comments.map((c) => _CommentTile(comment: c)),
+          ...comments.map(
+            (c) => _CommentTile(
+              comment: c,
+              videoId: video.videoId,
+              fallbackCreateParams: _watchNextData?.createCommentParams,
+              onReplied: () async {
+                final data = await ref.read(youtubeServiceProvider).fetchWatchNextAndComments(
+                      videoId: video.videoId,
+                      channelName: video.channelName,
+                      title: video.title,
+                    );
+                if (mounted && _loadedVideo?.videoId == video.videoId) {
+                  setState(() => _watchNextData = data);
+                }
+              },
+            ),
+          ),
       ],
     );
   }
@@ -1693,6 +1782,7 @@ class _YouTubeDraggablePlayerOverlayState
         _attempt++;
         _progressTimer?.cancel();
         _setPipEligible(false);
+        _stopMediaNotification();
         _startupTimer?.cancel();
         _videoPlayer?.stop();
         _loadedVideo = null;
@@ -1723,14 +1813,7 @@ class _YouTubeDraggablePlayerOverlayState
       return const SizedBox.shrink();
     }
 
-    if (ref.watch(youtubeSystemPipProvider) && _videoController != null) {
-      return Positioned.fill(child: ColoredBox(
-        color: Colors.black,
-        child: Video(controller: _videoController!, controls: NoVideoControls,
-            pauseUponEnteringBackgroundMode: false),
-      ));
-    }
-
+    final systemPip = ref.watch(youtubeSystemPipProvider);
     final mq = MediaQuery.of(context);
     final screenW = mq.size.width;
     final screenH = mq.size.height;
@@ -1745,11 +1828,11 @@ class _YouTubeDraggablePlayerOverlayState
     final miniBottom = widget.bottomNavOffset + 4.0;
     final miniTop = screenH - miniBottom - miniH;
 
-    final left = _isFullscreen ? 0.0 : lerpDouble(miniLeft, 0.0, t)!;
-    final right = _isFullscreen ? 0.0 : lerpDouble(miniRight, 0.0, t)!;
-    final top = _isFullscreen ? 0.0 : lerpDouble(miniTop, 0.0, t)!;
-    final bottom = _isFullscreen ? 0.0 : lerpDouble(miniBottom, 0.0, t)!;
-    final radius = _isFullscreen ? 0.0 : lerpDouble(16.0, 0.0, t)!;
+    final left = (systemPip || _isFullscreen) ? 0.0 : lerpDouble(miniLeft, 0.0, t)!;
+    final right = (systemPip || _isFullscreen) ? 0.0 : lerpDouble(miniRight, 0.0, t)!;
+    final top = (systemPip || _isFullscreen) ? 0.0 : lerpDouble(miniTop, 0.0, t)!;
+    final bottom = (systemPip || _isFullscreen) ? 0.0 : lerpDouble(miniBottom, 0.0, t)!;
+    final radius = (systemPip || _isFullscreen) ? 0.0 : lerpDouble(16.0, 0.0, t)!;
 
     // IMPORTANT: Positioned MUST be the direct outermost widget returned inside HomeScreen's Stack!
     return Positioned(
@@ -1806,9 +1889,22 @@ class _YouTubeDraggablePlayerOverlayState
             },
             child: Material(
             color: Colors.black,
-            child: t < 0.28
-                ? _buildFloatingPiPMiniPlayer(activeVideo)
-                : _buildFullPlayerLayout(activeVideo, screenW, screenH, topPad, t),
+            child: systemPip
+                ? (_videoController != null
+                    ? Video(
+                        key: _videoWidgetKey,
+                        pauseUponEnteringBackgroundMode: false,
+                        controller: _videoController!,
+                        fit: BoxFit.contain,
+                        controls: NoVideoControls,
+                      )
+                    : CachedNetworkImage(
+                        imageUrl: activeVideo.thumbnailUrl,
+                        fit: BoxFit.cover,
+                      ))
+                : (t < 0.28
+                    ? _buildFloatingPiPMiniPlayer(activeVideo)
+                    : _buildFullPlayerLayout(activeVideo, screenW, screenH, topPad, t)),
           ),
           ),
         ),
@@ -1834,7 +1930,8 @@ class _YouTubeDraggablePlayerOverlayState
         children: [
           if (_videoController != null && !_hasError && !_awaitingPlayback)
             Video(
-              pauseUponEnteringBackgroundMode: !Platform.isAndroid,
+              key: _videoWidgetKey,
+              pauseUponEnteringBackgroundMode: false,
               controller: _videoController!,
               fit: BoxFit.cover,
               controls: NoVideoControls,
@@ -1976,8 +2073,9 @@ class _YouTubeDraggablePlayerOverlayState
                 ? Transform.scale(
                     scale: _videoZoom,
                     child: Video(
-                      pauseUponEnteringBackgroundMode: !Platform.isAndroid,
-              controller: _videoController!,
+                      key: _videoWidgetKey,
+                      pauseUponEnteringBackgroundMode: false,
+                      controller: _videoController!,
                       fit: _videoFit,
                       controls: NoVideoControls,
                     ),
@@ -2747,14 +2845,83 @@ class _MoreVideosHorizontalRow extends StatelessWidget {
   }
 }
 
-/// Rich Frosted Glass Comment Tile displaying real YouTube user comments
-class _CommentTile extends StatelessWidget {
+/// Rich Frosted Glass Comment Tile displaying real YouTube user comments + inline Reply
+class _CommentTile extends ConsumerStatefulWidget {
   final YouTubeCommentItem comment;
+  final String videoId;
+  final String? fallbackCreateParams;
+  final Future<void> Function()? onReplied;
 
-  const _CommentTile({required this.comment});
+  const _CommentTile({
+    required this.comment,
+    required this.videoId,
+    this.fallbackCreateParams,
+    this.onReplied,
+  });
+
+  @override
+  ConsumerState<_CommentTile> createState() => _CommentTileState();
+}
+
+class _CommentTileState extends ConsumerState<_CommentTile> {
+  bool _replyOpen = false;
+  bool _posting = false;
+  String? _replyError;
+  final _replyCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _replyCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submitReply() async {
+    final raw = _replyCtrl.text.trim();
+    if (raw.isEmpty || _posting) return;
+    final service = ref.read(youtubeServiceProvider);
+    if (!service.isSignedIn) {
+      setState(() => _replyError = 'Sign in with Google in YouTube to reply.');
+      return;
+    }
+
+    setState(() {
+      _posting = true;
+      _replyError = null;
+    });
+    try {
+      if (widget.comment.replyParams != null &&
+          widget.comment.replyParams!.isNotEmpty) {
+        await service.postCommentReply(widget.comment.replyParams!, raw);
+      } else if (widget.fallbackCreateParams != null &&
+          widget.fallbackCreateParams!.isNotEmpty) {
+        final handle = widget.comment.authorName.trim();
+        final mentionText =
+            handle.isNotEmpty ? '@$handle $raw' : raw;
+        await service.postComment(widget.fallbackCreateParams!, mentionText);
+      } else {
+        throw StateError('Reply endpoint not available for this comment.');
+      }
+      _replyCtrl.clear();
+      if (mounted) {
+        setState(() {
+          _replyOpen = false;
+          _posting = false;
+        });
+        await widget.onReplied?.call();
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _posting = false;
+          _replyError = e.toString().replaceFirst('Bad state: ', '');
+        });
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final comment = widget.comment;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -2820,10 +2987,10 @@ class _CommentTile extends StatelessWidget {
               height: 1.35,
             ),
           ),
-          if (comment.likeCount.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Row(
-              children: [
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              if (comment.likeCount.isNotEmpty) ...[
                 Icon(
                   Icons.thumb_up_alt_rounded,
                   size: 13,
@@ -2838,8 +3005,88 @@ class _CommentTile extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+                const SizedBox(width: 14),
+              ],
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() {
+                    _replyOpen = !_replyOpen;
+                    _replyError = null;
+                  });
+                },
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.reply_rounded,
+                      size: 15,
+                      color: isDark ? Colors.white70 : Colors.black54,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      comment.replyCount.isNotEmpty
+                          ? 'Reply · ${comment.replyCount}'
+                          : 'Reply',
+                      style: TextStyle(
+                        color: isDark ? Colors.white70 : Colors.black54,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (_replyOpen) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _replyCtrl,
+                    minLines: 1,
+                    maxLines: 3,
+                    style: TextStyle(
+                      color: isDark ? Colors.white : Colors.black87,
+                      fontSize: 13,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'Reply to ${comment.authorName}...',
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: _posting ? null : _submitReply,
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    minimumSize: Size.zero,
+                  ),
+                  child: Text(_posting ? '...' : 'Reply'),
+                ),
               ],
             ),
+            if (_replyError != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _replyError!,
+                style: const TextStyle(color: Colors.redAccent, fontSize: 11.5),
+              ),
+            ],
           ],
         ],
       ),
@@ -2847,6 +3094,7 @@ class _CommentTile extends StatelessWidget {
   }
 
   Widget _avatarFallback() {
+    final comment = widget.comment;
     return CircleAvatar(
       radius: 14,
       backgroundColor: const Color(0xFF2A5C4D),

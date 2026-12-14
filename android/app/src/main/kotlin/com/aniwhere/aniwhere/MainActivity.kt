@@ -47,6 +47,7 @@ class MainActivity : FlutterActivity() {
 
     private var youtubePipChannel: MethodChannel? = null
     private var youtubePlaying = false
+    private var activeMediaSource = "music"
 
     private fun supportsVideoPip() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
@@ -70,10 +71,11 @@ class MainActivity : FlutterActivity() {
         youtubePipChannel?.invokeMethod("modeChanged", active)
     }
 
-    override fun onStop() {
-        super.onStop()
-        if (youtubePlaying && !(supportsVideoPip() && isInPictureInPictureMode)) {
-            youtubePipChannel?.invokeMethod("stopVisiblePlayback", null)
+    private fun dispatchMediaAction(action: String, arg: Any? = null) {
+        if (activeMediaSource == "youtube") {
+            youtubePipChannel?.invokeMethod("mediaAction", mapOf("action" to action, "arg" to arg))
+        } else {
+            methodChannel?.invokeMethod(action, arg)
         }
     }
 
@@ -81,10 +83,10 @@ class MainActivity : FlutterActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
             when (action) {
-                "com.aniwhere.music.ACTION_PLAY" -> methodChannel?.invokeMethod("play", null)
-                "com.aniwhere.music.ACTION_PAUSE" -> methodChannel?.invokeMethod("pause", null)
-                "com.aniwhere.music.ACTION_NEXT" -> methodChannel?.invokeMethod("next", null)
-                "com.aniwhere.music.ACTION_PREVIOUS" -> methodChannel?.invokeMethod("previous", null)
+                "com.aniwhere.music.ACTION_PLAY" -> dispatchMediaAction("play")
+                "com.aniwhere.music.ACTION_PAUSE" -> dispatchMediaAction("pause")
+                "com.aniwhere.music.ACTION_NEXT" -> dispatchMediaAction("next")
+                "com.aniwhere.music.ACTION_PREVIOUS" -> dispatchMediaAction("previous")
             }
         }
     }
@@ -95,12 +97,33 @@ class MainActivity : FlutterActivity() {
 
         youtubePipChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.aniwhere/youtube_pip")
         youtubePipChannel?.setMethodCallHandler { call, result ->
-            if (call.method == "playing") {
-                youtubePlaying = call.arguments == true
-                if (supportsVideoPip()) setPictureInPictureParams(videoPipParams())
-                result.success(null)
-            } else {
-                result.notImplemented()
+            when (call.method) {
+                "playing" -> {
+                    youtubePlaying = call.arguments == true
+                    if (supportsVideoPip()) setPictureInPictureParams(videoPipParams())
+                    result.success(null)
+                }
+                "updateMedia" -> {
+                    activeMediaSource = "youtube"
+                    val title = call.argument<String>("title") ?: "YouTube Video"
+                    val artist = call.argument<String>("artist") ?: "YouTube"
+                    val artUrl = call.argument<String>("artUrl")
+                    val isPlaying = call.argument<Boolean>("isPlaying") ?: false
+                    val position = (call.argument<Number>("position")?.toLong()) ?: 0L
+                    val duration = (call.argument<Number>("duration")?.toLong()) ?: 0L
+                    updateMediaSessionAndNotification(title, artist, "YouTube", artUrl, isPlaying, position, duration)
+                    result.success(true)
+                }
+                "stopMedia" -> {
+                    if (activeMediaSource == "youtube") {
+                        activeMediaSource = "music"
+                        val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        notificationManager.cancel(NOTIFICATION_ID)
+                        mediaSession?.isActive = false
+                    }
+                    result.success(true)
+                }
+                else -> result.notImplemented()
             }
         }
 
@@ -108,23 +131,23 @@ class MainActivity : FlutterActivity() {
         mediaSession = MediaSession(this, "AniwhereMusicSession").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() {
-                    methodChannel?.invokeMethod("play", null)
+                    dispatchMediaAction("play")
                 }
 
                 override fun onPause() {
-                    methodChannel?.invokeMethod("pause", null)
+                    dispatchMediaAction("pause")
                 }
 
                 override fun onSkipToNext() {
-                    methodChannel?.invokeMethod("next", null)
+                    dispatchMediaAction("next")
                 }
 
                 override fun onSkipToPrevious() {
-                    methodChannel?.invokeMethod("previous", null)
+                    dispatchMediaAction("previous")
                 }
 
                 override fun onSeekTo(pos: Long) {
-                    methodChannel?.invokeMethod("seek", mapOf("position" to pos))
+                    dispatchMediaAction("seek", mapOf("position" to pos))
                 }
             })
             isActive = true
@@ -133,6 +156,7 @@ class MainActivity : FlutterActivity() {
         methodChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "updatePlaybackState" -> {
+                    activeMediaSource = "music"
                     val title = call.argument<String>("title") ?: "Now Playing"
                     val artist = call.argument<String>("artist") ?: ""
                     val album = call.argument<String>("album") ?: ""

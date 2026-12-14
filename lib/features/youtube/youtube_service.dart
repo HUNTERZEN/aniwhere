@@ -79,6 +79,7 @@ class YouTubeCommentItem {
   final String publishedTime;
   final String likeCount;
   final String replyCount;
+  final String? replyParams;
 
   const YouTubeCommentItem({
     required this.authorName,
@@ -87,6 +88,7 @@ class YouTubeCommentItem {
     this.publishedTime = '',
     this.likeCount = '',
     this.replyCount = '',
+    this.replyParams,
   });
 }
 
@@ -1340,6 +1342,31 @@ class YouTubeService {
     }
   }
 
+  Future<void> postCommentReply(String params, String text) async {
+    final result = await _accountRequest('comment/create_comment_reply', {
+      'createReplyParams': params,
+      'commentText': text.trim(),
+    });
+    if (_objectsNamed(result, 'createCommentReplyAction').isEmpty &&
+        _objectsNamed(result, 'createCommentAction').isEmpty &&
+        _objectsNamed(result, 'commentEntityPayload').isEmpty &&
+        _objectsNamed(result, 'commentRenderer').isEmpty) {
+      throw StateError('YouTube did not confirm this reply. Check the comments before trying again.');
+    }
+  }
+
+  static String? _findReplyParams(dynamic node) {
+    for (final endpoint in _objectsNamed(node, 'createCommentReplyEndpoint')) {
+      final value = endpoint['createReplyParams'] ?? endpoint['createCommentReplyParams'];
+      if (value is String && value.isNotEmpty) return value;
+    }
+    if (node is Map) {
+      final direct = node['createReplyParams'] ?? node['createCommentReplyParams'];
+      if (direct is String && direct.isNotEmpty) return direct;
+    }
+    return null;
+  }
+
   static String? _createCommentParams(dynamic data) {
     for (final endpoint in _objectsNamed(data, 'createCommentEndpoint')) {
       final value = endpoint['createCommentParams'];
@@ -1530,6 +1557,7 @@ class YouTubeService {
             p['toolbar']?['likeCountLiked']?.toString() ??
             '';
         final replies = p['toolbar']?['replyCount']?.toString() ?? '';
+        final replyParams = _findReplyParams(p);
         if (text.trim().isNotEmpty) {
           out.add(
             YouTubeCommentItem(
@@ -1539,6 +1567,7 @@ class YouTubeService {
               publishedTime: time,
               likeCount: likes.trim(),
               replyCount: replies.trim(),
+              replyParams: replyParams,
             ),
           );
         }
@@ -1554,6 +1583,7 @@ class YouTubeService {
         final avatar = (thumbs != null && thumbs.isNotEmpty)
             ? thumbs.last['url']?.toString()
             : null;
+        final replyParams = _findReplyParams(r);
         if (text.trim().isNotEmpty) {
           out.add(
             YouTubeCommentItem(
@@ -1562,6 +1592,7 @@ class YouTubeService {
               text: text.trim(),
               publishedTime: time,
               likeCount: likes.trim(),
+              replyParams: replyParams,
             ),
           );
         }
