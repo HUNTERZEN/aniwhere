@@ -42,14 +42,14 @@ class AppRouter {
       key: state.pageKey,
       child: child,
       transitionDuration: const Duration(milliseconds: 300),
-      reverseTransitionDuration: Duration.zero,
+      reverseTransitionDuration: const Duration(milliseconds: 180),
       transitionsBuilder: (context, animation, secondaryAnimation, child) {
         if (MediaQuery.disableAnimationsOf(context)) return child;
         return FadeTransition(
           opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
           child: SlideTransition(
-            position: Tween(begin: const Offset(0, 0.018), end: Offset.zero)
-                .chain(CurveTween(curve: Curves.easeOutBack))
+            position: Tween(begin: const Offset(0, 0.025), end: Offset.zero)
+                .chain(CurveTween(curve: Curves.easeOutCubic))
                 .animate(animation),
             child: child,
           ),

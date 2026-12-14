@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
+import '../../ui/widgets/pressable.dart';
 import '../../core/theme/app_colors.dart';
 import 'music_providers.dart';
 import 'now_playing_screen.dart';
@@ -166,7 +167,7 @@ class _DynamicIslandCapsuleState extends ConsumerState<DynamicIslandCapsule>
     return Row(
       children: [
         // Album art with tap to open full screen
-        GestureDetector(
+        Pressable(
           onTap: () {
             showNowPlayingScreen(context);
           },

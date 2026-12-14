@@ -74,6 +74,9 @@ flutter:
     - assets/icons/
     - assets/fonts/
 
+  shaders:
+    - shaders/liquid_glass_lens.frag
+
 flutter_launcher_icons:
   android: true
   ios: true

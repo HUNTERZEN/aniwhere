@@ -1,6 +1,9 @@
-import 'dart:ui';
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,8 +13,8 @@ import '../../features/music/mini_player.dart';
 import '../../features/music/music_providers.dart';
 import '../../features/youtube/youtube_screen.dart';
 
-/// Main screen with iOS 27 Fluid Optical Liquid Glass navigation bar
-/// and unclipped magnifying droplet lens on left/right pull.
+/// Main screen with iOS 26/27 Liquid Glass navigation bar powered by
+/// zakisheriff/Liquid-Glass optics & closed-form jelly springs on our working pill.
 class HomeScreen extends ConsumerWidget {
   final Widget child;
 
@@ -54,7 +57,7 @@ class HomeScreen extends ConsumerWidget {
       body: Stack(
         clipBehavior: Clip.none,
         children: [
-          Offstage(offstage: systemPip, child: child),
+          Offstage(offstage: systemPip, child: RepaintBoundary(child: child)),
 
           // Floating Music Mini Player stays cleanly above the 5-tab Liquid Glass bar
           if (hasTrack && activeYtVideo == null)
@@ -80,24 +83,25 @@ class HomeScreen extends ConsumerWidget {
 
           // Bottom Liquid Glass Navigation Bar placed directly in Stack (no Opacity layer)
           // Slides down smoothly as the YouTube player expands to fullscreen, and glides back up as it minimizes!
-          if (!systemPip) Positioned(
-            left: 0,
-            right: 0,
-            bottom: -(navBottomMargin + _navBarHeight + 24.0) * ytExpandProgress,
-            child: AnimatedSlide(
-              duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 380),
-              curve: Curves.easeOutCubic,
-              offset: isBarVisible ? Offset.zero : const Offset(0, 1.6),
-              child: IgnorePointer(
-                ignoring: !isBarVisible || ytExpandProgress > 0.4,
-                child: _LiquidGlassNavBar(
-                  selectedIndex: selectedIndex,
-                  isDark: isDark,
-                  onTabSelected: (index) => _onItemTapped(context, ref, index),
+          if (!systemPip)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: -(navBottomMargin + _navBarHeight + 24.0) * ytExpandProgress,
+              child: AnimatedSlide(
+                duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 380),
+                curve: Curves.easeOutCubic,
+                offset: isBarVisible ? Offset.zero : const Offset(0, 1.6),
+                child: IgnorePointer(
+                  ignoring: !isBarVisible || ytExpandProgress > 0.4,
+                  child: _LiquidGlassNavBar(
+                    selectedIndex: selectedIndex,
+                    isDark: isDark,
+                    onTabSelected: (index) => _onItemTapped(context, ref, index),
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -141,10 +145,132 @@ class HomeScreen extends ConsumerWidget {
   }
 }
 
-/// iOS 27 Floating Liquid Glass Navigation Bar:
-/// - Pure translucent Liquid Glass pill (no rainbow effect, no white borders)
-/// - Slides 1:1 with finger when dragging left & right, swelling into a
-///   liquid glass lens that magnifies tab icons as it glides across them.
+// ============================================================================
+// zakisheriff/Liquid-Glass Analytical Closed-Form Spring & Jelly Engine
+// Ported directly from src/engine/spring.ts & src/engine/lensTrack.ts
+// ============================================================================
+
+class _ZakiSpringConfig {
+  final double stiffness;
+  final double damping;
+
+  const _ZakiSpringConfig(this.stiffness, this.damping);
+
+  /// Converts Apple-style (response, dampingFraction) into k/c (spring.ts: springFrom).
+  factory _ZakiSpringConfig.from(double response, double dampingFraction) {
+    final w = (2.0 * math.pi) / response;
+    return _ZakiSpringConfig(w * w, 2.0 * dampingFraction * w);
+  }
+}
+
+/// Exact iOS 26 screen-recording presets from zakisheriff/Liquid-Glass/src/engine/spring.ts
+class _ZakiSprings {
+  static final press = _ZakiSpringConfig.from(0.22, 0.86);
+  static final release = _ZakiSpringConfig.from(0.42, 0.50);
+  static final drag = _ZakiSpringConfig.from(0.12, 0.92);
+  static final snap = _ZakiSpringConfig.from(0.36, 0.72);
+  static final lift = _ZakiSpringConfig.from(0.26, 0.78);
+  static final settle = _ZakiSpringConfig.from(0.45, 0.46);
+  static final jelly = _ZakiSpringConfig.from(0.30, 0.30);
+  static final wobble = _ZakiSpringConfig.from(0.30, 0.24);
+  static const double wobbleReach = 0.17;
+  static const double tapJellyReach = 0.13;
+  static const double jellySpeedPxPerSec = 1600.0;
+}
+
+class _AnalyticalSpring {
+  double value;
+  double target;
+  double velocity = 0.0;
+  double k;
+  double c;
+
+  _AnalyticalSpring(double initial, _ZakiSpringConfig config)
+      : value = initial,
+        target = initial,
+        k = config.stiffness,
+        c = config.damping;
+
+  bool get isAtRest =>
+      (value - target).abs() < 1e-4 && velocity.abs() < 1e-3;
+
+  void tune(_ZakiSpringConfig config) {
+    k = config.stiffness;
+    c = config.damping;
+  }
+
+  void setTarget(double nextTarget, {bool instant = false}) {
+    target = nextTarget;
+    if (instant) {
+      value = nextTarget;
+      velocity = 0.0;
+    }
+  }
+
+  /// Exact closed-form analytical damped harmonic oscillator step (no Euler drift).
+  void step(double dt) {
+    if (dt <= 0.0 || isAtRest) {
+      if (isAtRest) {
+        value = target;
+        velocity = 0.0;
+      }
+      return;
+    }
+    final x = value - target;
+    final v = velocity;
+    final half = c * 0.5;
+    final disc = half * half - k;
+
+    if (disc.abs() < 1e-6) {
+      final decay = math.exp(-half * dt);
+      final b = v + half * x;
+      value = target + decay * (x + b * dt);
+      velocity = decay * (v - half * b * dt);
+    } else if (disc > 0.0) {
+      final root = math.sqrt(disc);
+      final r1 = -half + root;
+      final r2 = -half - root;
+      final a = (v - r2 * x) / (r1 - r2);
+      final b = x - a;
+      final e1 = math.exp(r1 * dt);
+      final e2 = math.exp(r2 * dt);
+      value = target + a * e1 + b * e2;
+      velocity = a * r1 * e1 + b * r2 * e2;
+    } else {
+      final w = math.sqrt(-disc);
+      final decay = math.exp(-half * dt);
+      final cosW = math.cos(w * dt);
+      final sinW = math.sin(w * dt);
+      value = target + decay * (x * cosW + ((v + half * x) / w) * sinW);
+      velocity = decay * (v * cosW - ((half * v + k * x) / w) * sinW);
+    }
+
+    if (isAtRest) {
+      value = target;
+      velocity = 0.0;
+    }
+  }
+}
+
+double _tanh(double x) {
+  if (x > 20.0) return 1.0;
+  if (x < -20.0) return -1.0;
+  final e2x = math.exp(2.0 * x);
+  return (e2x - 1.0) / (e2x + 1.0);
+}
+
+/// iOS-style rubber banding for overscroll past end tabs (spring.ts: rubberband).
+double _rubberband(double offset, double dimension, [double constant = 0.55]) {
+  if (dimension <= 0.0 || offset == 0.0) return 0.0;
+  final sign = offset.sign;
+  final absX = offset.abs();
+  return sign * (1.0 - 1.0 / ((absX * constant) / dimension + 1.0)) * dimension;
+}
+
+// ============================================================================
+// Liquid Glass Navigation Bar (Working Pill + zakisheriff/Liquid-Glass Optics)
+// ============================================================================
+
 class _LiquidGlassNavBar extends ConsumerStatefulWidget {
   final int selectedIndex;
   final bool isDark;
@@ -161,38 +287,69 @@ class _LiquidGlassNavBar extends ConsumerStatefulWidget {
 }
 
 class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
-    with TickerProviderStateMixin {
+    with SingleTickerProviderStateMixin {
   static const int _tabCount = 5;
   static const double _barHeight = 66.0;
+  static const double _barPad = 4.0;
+  static const double _overhang = 16.0; // Lifted lens overhangs 8px above & 8px below bar
+  static const double _spread = 0.30;   // Lifted lens gains 30% width spread (LensTrack.tsx)
+  static const double _barSwellPx = 8.0;
 
-  late final AnimationController _positionController;
-  late final AnimationController _lensController;
+  // zakisheriff/Liquid-Glass accent tokens (base.css: --lg-accent)
+  static const Color _accentDark = Color(0xFF0091FF);
+  static const Color _accentLight = Color(0xFF0088FF);
 
-  bool _isInteracting = false;
-  bool _hasDragged = false;
-  double _downX = 0.0;
-  double _velocityX = 0.0;
-  int _hoverIndex = 0;
+  late final _AnalyticalSpring _xSpring;     // Slot coordinate (0.0 .. 4.0)
+  late final _AnalyticalSpring _liftSpring;  // 0.0 = resting pill, 1.0 = inflated liquid lens
+  late final _AnalyticalSpring _swellSpring; // 0.0 .. 1.0 whole-bar horizontal press swell
+  late final _AnalyticalSpring _jellySpring; // Speed-driven squash & stretch wobble
+
+  late final Ticker _ticker;
+  Duration? _lastTickElapsed;
+
+  // Double-buffered Impeller FragmentShader instances for live refraction
+  ui.FragmentShader? _shaderA;
+  ui.FragmentShader? _shaderB;
+  bool _shaderToggle = false;
+
   int? _activePointer;
+  bool _isInteracting = false;
+  bool _isDragging = false;
   bool _previewing = false;
-  DateTime? _pointerDownTime;
+  double _startX = 0.0;
+  double _anchorSlot = 0.0;
+  double _pointerLightX = 0.5; // Normalized 0..1 finger light bloom position (--lg-x)
+  double _lastSlotWidth = 72.0;
+  int _hoverIndex = 0;
+  DateTime? _pressStartedAt;
+  Timer? _dropTimer;
 
   @override
   void initState() {
     super.initState();
-    _hoverIndex = widget.selectedIndex.clamp(0, _tabCount - 1);
+    final initial = widget.selectedIndex.clamp(0, _tabCount - 1);
+    _hoverIndex = initial;
 
-    // Continuous normalized tab coordinate (0.0 .. 4.0) with unbounded bouncy spring support
-    _positionController = AnimationController.unbounded(
-      vsync: this,
-      value: _hoverIndex.toDouble(),
-    )..addListener(() => setState(() {}));
+    _xSpring = _AnalyticalSpring(initial.toDouble(), _ZakiSprings.snap);
+    _liftSpring = _AnalyticalSpring(0.0, _ZakiSprings.lift);
+    _swellSpring = _AnalyticalSpring(0.0, _ZakiSprings.press);
+    _jellySpring = _AnalyticalSpring(0.0, _ZakiSprings.jelly);
 
-    // Unbounded bouncy spring controller for droplet swell (0.0 = resting frosted pillow, 1.0 = clear magnifying droplet)
-    _lensController = AnimationController.unbounded(
-      vsync: this,
-      value: 0.0,
-    )..addListener(() => setState(() {}));
+    _ticker = createTicker(_onTick);
+    _loadLiquidGlassShader();
+  }
+
+  Future<void> _loadLiquidGlassShader() async {
+    try {
+      final program = await ui.FragmentProgram.fromAsset('shaders/liquid_glass_lens.frag');
+      if (!mounted) return;
+      setState(() {
+        _shaderA = program.fragmentShader();
+        _shaderB = program.fragmentShader();
+      });
+    } catch (_) {
+      // Non-shader test environments use RawMagnifier + iridescent bevel fallback.
+    }
   }
 
   @override
@@ -201,143 +358,195 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
     if (!_isInteracting && oldWidget.selectedIndex != widget.selectedIndex) {
       final target = widget.selectedIndex.clamp(0, _tabCount - 1);
       _hoverIndex = target;
-      _springToIndex(target.toDouble());
+      _setSpring(_xSpring, target.toDouble(), config: _ZakiSprings.snap);
     }
   }
 
   @override
   void dispose() {
-    _positionController.dispose();
-    _lensController.dispose();
+    _dropTimer?.cancel();
+    _ticker.dispose();
+    _shaderA?.dispose();
+    _shaderB?.dispose();
     super.dispose();
   }
 
-  void _springToIndex(double targetIndex, {double? velocity}) {
-    final reduceAnim = MediaQuery.disableAnimationsOf(context) || ref.read(reduceAnimationProvider);
-    if (reduceAnim) {
-      _positionController.value = targetIndex;
-      return;
+  bool _reduceMotion() =>
+      MediaQuery.disableAnimationsOf(context) || ref.read(reduceAnimationProvider);
+
+  void _wakeTicker() {
+    if (!_ticker.isActive) {
+      _lastTickElapsed = null;
+      _ticker.start();
     }
-    // Under-damped bouncy iOS spring so the pill overshoots and bounces into place
-    const bouncySpring = SpringDescription(mass: 1.0, stiffness: 235, damping: 14.2);
-    _positionController.animateWith(
-      SpringSimulation(
-        bouncySpring,
-        _positionController.value,
-        targetIndex,
-        velocity ?? _positionController.velocity,
-      ),
-    );
   }
 
-  void _springLensTo(double target) {
-    final reduceAnim = MediaQuery.disableAnimationsOf(context) || ref.read(reduceAnimationProvider);
-    if (reduceAnim) {
-      _lensController.value = target;
+  void _setSpring(
+    _AnalyticalSpring spring,
+    double target, {
+    _ZakiSpringConfig? config,
+    bool instant = false,
+  }) {
+    if (config != null) {
+      spring.tune(config);
+    }
+    if (instant || _reduceMotion()) {
+      spring.setTarget(target, instant: true);
+      setState(() {});
       return;
     }
-    const lensSpring = SpringDescription(mass: 1.0, stiffness: 270, damping: 14.5);
-    _lensController.animateWith(
-      SpringSimulation(
-        lensSpring,
-        _lensController.value,
-        target,
-        _lensController.velocity,
-      ),
-    );
+    spring.setTarget(target);
+    _wakeTicker();
   }
 
-  double _xToTabPosition(double dx, double totalWidth) {
-    final tabWidth = totalWidth / _tabCount;
-    return ((dx - tabWidth / 2) / tabWidth).clamp(-0.18, (_tabCount - 1) + 0.18);
+  void _onTick(Duration elapsed) {
+    final prev = _lastTickElapsed;
+    _lastTickElapsed = elapsed;
+    final dt = prev == null
+        ? (1.0 / 60.0)
+        : ((elapsed - prev).inMicroseconds / 1000000.0).clamp(0.0, 0.064);
+
+    _xSpring.step(dt);
+    _liftSpring.step(dt);
+    _swellSpring.step(dt);
+
+    // Feed travel speed in px/s into the jelly stretch spring (lensTrack.ts line 232)
+    final velocityPxPerSec = _xSpring.velocity * _lastSlotWidth;
+    final reach = _isDragging ? _ZakiSprings.wobbleReach : _ZakiSprings.tapJellyReach;
+    _jellySpring.setTarget(
+      reach * _tanh(velocityPxPerSec.abs() / _ZakiSprings.jellySpeedPxPerSec),
+    );
+    _jellySpring.step(dt);
+
+    final allSettled = _xSpring.isAtRest &&
+        _liftSpring.isAtRest &&
+        _swellSpring.isAtRest &&
+        _jellySpring.isAtRest;
+
+    if (allSettled) {
+      _isDragging = false;
+      _ticker.stop();
+      _lastTickElapsed = null;
+    }
+
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  double _slotWidth(double totalWidth) =>
+      ((totalWidth - _barPad * 2.0) / _tabCount).clamp(1.0, double.infinity);
+
+  double _dxToSlot(double dx, double totalWidth) {
+    final sw = _slotWidth(totalWidth);
+    return (dx - _barPad - sw * 0.5) / sw;
+  }
+
+  double _rubberBandedSlot(double rawSlot, double slotWidth) {
+    const maxSlot = _tabCount - 1.0;
+    final giveSlots = math.min(14.0, slotWidth * 0.14) / slotWidth;
+    if (rawSlot < 0.0) {
+      return _rubberband(rawSlot, giveSlots, 0.55);
+    }
+    if (rawSlot > maxSlot) {
+      return maxSlot + _rubberband(rawSlot - maxSlot, giveSlots, 0.55);
+    }
+    return rawSlot;
   }
 
   void _handlePointerDown(PointerDownEvent event, double totalWidth) {
     if (_activePointer != null) return;
+    _dropTimer?.cancel();
     _previewing = false;
     _activePointer = event.pointer;
-    _pointerDownTime = DateTime.now();
-    _downX = event.localPosition.dx;
-    _hasDragged = false;
+    _pressStartedAt = DateTime.now();
+    _startX = event.localPosition.dx;
+    _isDragging = false;
 
-    final pos = _xToTabPosition(event.localPosition.dx, totalWidth);
-    final newHover = pos.round().clamp(0, _tabCount - 1);
+    final sw = _slotWidth(totalWidth);
+    _lastSlotWidth = sw;
+    final tappedIndex = _dxToSlot(event.localPosition.dx, totalWidth)
+        .round()
+        .clamp(0, _tabCount - 1);
+    _anchorSlot = tappedIndex.toDouble();
+    _pointerLightX = (event.localPosition.dx / math.max(totalWidth, 1.0)).clamp(0.0, 1.0);
 
     setState(() {
       _isInteracting = true;
-      _hoverIndex = newHover;
-      _velocityX = 0.0;
+      _hoverIndex = tappedIndex;
     });
 
-    _springLensTo(1.0);
+    _jellySpring.tune(_ZakiSprings.jelly);
+    _setSpring(_liftSpring, 1.0, config: _ZakiSprings.lift);
+    _setSpring(_swellSpring, 1.0, config: _ZakiSprings.press);
+    // The lens slides smoothly out of the old selection toward the finger (lensTrack.ts line 310)
+    _setSpring(_xSpring, _anchorSlot, config: _ZakiSprings.snap);
 
-    // If touching on/near the current pill, lock 1:1 immediately so dragging starts with zero lag.
-    // If touching a distant tab, launch a single spring toward that tab (never reset on jitter!).
-    if ((pos - _positionController.value).abs() <= 0.65) {
-      _positionController.stop();
-      _positionController.value = pos;
-    } else {
-      _springToIndex(pos);
-    }
     HapticFeedback.selectionClick();
   }
 
   void _handlePointerMove(PointerMoveEvent event, double totalWidth) {
     if (event.pointer != _activePointer) return;
+    final sw = _slotWidth(totalWidth);
+    _lastSlotWidth = sw;
+    _pointerLightX = (event.localPosition.dx / math.max(totalWidth, 1.0)).clamp(0.0, 1.0);
 
-    // Ignore micro-jitter (< 1.5px) until intentional finger drag begins so a tap spring isn't cancelled
-    if (!_hasDragged && (event.localPosition.dx - _downX).abs() < 1.5) {
+    if (!_isDragging && (event.localPosition.dx - _startX).abs() <= 4.0) {
       return;
     }
-    _hasDragged = true;
+    if (!_isDragging) {
+      _isDragging = true;
+      _jellySpring.tune(_ZakiSprings.wobble);
+    }
 
-    final pos = _xToTabPosition(event.localPosition.dx, totalWidth);
-    final newHover = pos.round().clamp(0, _tabCount - 1);
+    final deltaSlots = (event.localPosition.dx - _startX) / sw;
+    final atSlot = _rubberBandedSlot(_anchorSlot + deltaSlots, sw);
+    final newHover = atSlot.round().clamp(0, _tabCount - 1);
+
     if (newHover != _hoverIndex) {
+      _hoverIndex = newHover;
       HapticFeedback.selectionClick();
     }
 
-    _velocityX = (_velocityX * 0.55) + (event.delta.dx * 0.45);
-    _hoverIndex = newHover;
-
-    // Set controller value directly for 1:1 immediate finger tracking (never call animateWith on every move frame!)
-    if (_positionController.isAnimating) {
-      _positionController.stop();
-    }
-    _positionController.value = pos;
+    _setSpring(_xSpring, atSlot, config: _ZakiSprings.drag);
   }
 
   void _handlePointerUp(PointerUpEvent event, double totalWidth) {
     if (event.pointer != _activePointer) return;
     _activePointer = null;
-    final pos = _xToTabPosition(event.localPosition.dx, totalWidth);
-    final targetIndex = pos.round().clamp(0, _tabCount - 1);
-    final holdMs = _pointerDownTime != null
-        ? DateTime.now().difference(_pointerDownTime!).inMilliseconds
-        : 300;
-    final tabWidth = totalWidth / _tabCount;
-    final releaseVelocity = (_velocityX / tabWidth) * 14.0;
+    final sw = _slotWidth(totalWidth);
+    _lastSlotWidth = sw;
+
+    final rawTarget = _isDragging
+        ? _rubberBandedSlot(_anchorSlot + (event.localPosition.dx - _startX) / sw, sw)
+        : _anchorSlot;
+    final targetIndex = rawTarget.round().clamp(0, _tabCount - 1);
+    final elapsedMs = _pressStartedAt != null
+        ? DateTime.now().difference(_pressStartedAt!).inMilliseconds
+        : 250;
+    final wasDrag = _isDragging;
 
     setState(() {
       _isInteracting = false;
-      _hasDragged = false;
       _hoverIndex = targetIndex;
-      _velocityX = 0.0;
     });
 
-    // If it was a quick tap, let the bouncy magnifying droplet swell briefly while flying
-    // to the target tab, then bounce back into the resting frosted pill.
-    if (holdMs < 160) {
-      Future.delayed(const Duration(milliseconds: 150), () {
+    // Quick taps hold full lift for 200ms so the big liquid droplet inflation is always visible (lensTrack.ts line 359)
+    final holdMs = (!wasDrag && !_reduceMotion()) ? math.max(0, 200 - elapsedMs) : 0;
+    if (holdMs > 0) {
+      _dropTimer?.cancel();
+      _dropTimer = Timer(Duration(milliseconds: holdMs), () {
         if (mounted && !_isInteracting && !_previewing) {
-          _springLensTo(0.0);
+          _setSpring(_liftSpring, 0.0, config: _ZakiSprings.settle);
         }
       });
     } else {
-      _springLensTo(0.0);
+      _setSpring(_liftSpring, 0.0, config: _ZakiSprings.settle);
     }
 
-    _springToIndex(targetIndex.toDouble(), velocity: releaseVelocity);
+    _setSpring(_swellSpring, 0.0, config: _ZakiSprings.release);
+    _setSpring(_xSpring, targetIndex.toDouble(), config: _ZakiSprings.snap);
+
     HapticFeedback.lightImpact();
     widget.onTabSelected(targetIndex);
   }
@@ -345,14 +554,27 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
   void _handlePointerCancel(PointerCancelEvent event) {
     if (event.pointer != _activePointer) return;
     _activePointer = null;
-    final targetIndex = widget.selectedIndex;
+    final fallback = widget.selectedIndex.clamp(0, _tabCount - 1);
     setState(() {
       _isInteracting = false;
-      _hasDragged = false;
-      _velocityX = 0.0;
+      _isDragging = false;
+      _hoverIndex = fallback;
     });
-    _springLensTo(0.0);
-    _springToIndex(targetIndex.toDouble());
+    _setSpring(_liftSpring, 0.0, config: _ZakiSprings.settle);
+    _setSpring(_swellSpring, 0.0, config: _ZakiSprings.release);
+    _setSpring(_xSpring, fallback.toDouble(), config: _ZakiSprings.snap);
+  }
+
+  /// Luminance-preserving backdrop saturation + brightness matrix (base.css: saturate & brightness).
+  static ColorFilter _glassColorMatrix({required double saturate, required double brightness}) {
+    final s = saturate;
+    final b = brightness;
+    return ColorFilter.matrix(<double>[
+      (0.213 + 0.787 * s) * b, (0.715 - 0.715 * s) * b, (0.072 - 0.072 * s) * b, 0, 0,
+      (0.213 - 0.213 * s) * b, (0.715 + 0.285 * s) * b, (0.072 - 0.072 * s) * b, 0, 0,
+      (0.213 - 0.213 * s) * b, (0.715 - 0.715 * s) * b, (0.072 + 0.928 * s) * b, 0, 0,
+      0,                       0,                       0,                       1, 0,
+    ]);
   }
 
   @override
@@ -360,40 +582,46 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
     final isDark = widget.isDark;
     final bottomPadding = MediaQuery.of(context).padding.bottom;
     final marginBottom = bottomPadding > 0 ? bottomPadding : 16.0;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
 
     final glassEnabled = ref.watch(liquidGlassProvider);
     final intensity = ref.watch(liquidGlassIntensityProvider);
     final opacity = ref.watch(liquidGlassOpacityProvider);
 
-    // Rich, creamy frosted blur like Picture 1 & 2 (sigma ~ 28, low dark tint so colors bloom through)
     final sigma = glassEnabled ? intensity : 0.0;
-    final alpha = glassEnabled ? opacity : 1.0;
 
-    final glassColor = isDark
-        ? Colors.black.withValues(alpha: alpha)
-        : Colors.white.withValues(alpha: alpha);
+    // zakisheriff/Liquid-Glass bar surface fill (--lg-fill: rgb(44 44 48 / 0.5) dark, rgb(255 255 255 / 0.54) light)
+    final opacityScale = (opacity / 0.35).clamp(0.55, 1.65);
+    final glassColor = !glassEnabled
+        ? (isDark ? const Color(0xF01C1C20) : const Color(0xF5F4F4F8))
+        : (isDark
+            ? const Color(0xFF2C2C30).withValues(alpha: (0.50 * opacityScale).clamp(0.22, 0.76))
+            : Colors.white.withValues(alpha: (0.54 * opacityScale).clamp(0.35, 0.82)));
 
     return _buildExpandedNavBar(
-      context,
-      marginBottom,
-      isDark,
-      glassColor,
-      sigma,
+      context: context,
+      marginBottom: marginBottom,
+      isDark: isDark,
+      glassColor: glassColor,
+      sigma: sigma,
+      dpr: dpr,
     );
   }
 
-  /// Full 5-Tab Bar matching Picture 1 (Frosted Blur + Concentric Glowing Pill at rest)
-  /// and Picture 2 (Unclipped Clear Magnifying Droplet with Bouncy Spring Physics on slide/tap).
-  Widget _buildExpandedNavBar(
-    BuildContext context,
-    double marginBottom,
-    bool isDark,
-    Color glassColor,
-    double sigma,
-  ) {
-    // Allow unbounded spring overshoot for bouncy droplet animation
-    final lensSpringVal = sigma > 0 && !MediaQuery.disableAnimationsOf(context) ? _lensController.value : 0.0;
-    final clampedLens = lensSpringVal.clamp(0.0, 1.0);
+  Widget _buildExpandedNavBar({
+    required BuildContext context,
+    required double marginBottom,
+    required bool isDark,
+    required Color glassColor,
+    required double sigma,
+    required double dpr,
+  }) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final liftRaw = (sigma > 0 && !reduceMotion) ? _liftSpring.value : 0.0;
+    final clampedLift = liftRaw.clamp(0.0, 1.0);
+    final liftOvershoot = liftRaw.clamp(0.0, 1.08);
+    final squash = reduceMotion ? 0.0 : _jellySpring.value;
+    final swellVal = reduceMotion ? 0.0 : _swellSpring.value.clamp(0.0, 1.2);
 
     const tabs = [
       _TabSpec(Icons.home_outlined, Icons.home_rounded, 'Home'),
@@ -402,6 +630,10 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
       _TabSpec(Icons.video_library_outlined, Icons.video_library_rounded, 'Library'),
       _TabSpec(Icons.settings_outlined, Icons.settings_rounded, 'Settings'),
     ];
+
+    final canUseGpuRefraction = ui.ImageFilter.isShaderFilterSupported &&
+        _shaderA != null &&
+        _shaderB != null;
 
     return Container(
       key: const ValueKey('expanded_navbar'),
@@ -414,57 +646,97 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
       child: LayoutBuilder(
         builder: (context, constraints) {
           final totalWidth = constraints.maxWidth;
-          final tabWidth = totalWidth / _tabCount;
+          final slotWidth = _slotWidth(totalWidth);
+          _lastSlotWidth = slotWidth;
 
-          // Combine finger drag velocity + spring velocity for bouncy jelly squash & stretch
-          final springSpeed = (_positionController.velocity * 3.2).abs();
-          final dragSpeed = (_velocityX.abs() * 1.9);
-          final stretchX = (springSpeed + dragSpeed).clamp(0.0, 26.0);
+          // Whole-bar horizontal swell while pressed (lensTrack.ts line 151 & 162)
+          final barGrowX = 1.0 + (_barSwellPx / math.max(totalWidth, 1.0)) * swellVal;
 
-          // At rest (Picture 1): concentric frosted pill (height: 58 inside 66px bar -> 4px uniform inset).
-          // When sliding/bouncing (Picture 2): swells to height 84px (overflowing 9px above & below bar)
-          // and stretches horizontally with velocity.
-          final restWidth = tabWidth + 2.0;
-          final restHeight = _barHeight - 8.0; // 58px -> 4px inset top/bottom
-          final activeDropletWidth = 86.0 + stretchX;
-          final activeDropletHeight = 84.0 - (stretchX * 0.22);
+          // Working concentric pill at rest (height: 58 inside 66px bar -> 4px uniform inset)
+          // inflating into zakisheriff/Liquid-Glass big liquid droplet (H = 82px, W = max(slot * 1.30, slot + 24px))
+          const restHeight = _barHeight - _barPad * 2.0; // 58px
+          const liftedH = _barHeight + _overhang;        // 82px (8px overhang top & bottom)
+          final liftedW = math.max(
+            slotWidth * (1.0 + _spread),
+            slotWidth + (liftedH - restHeight),
+          );
 
-          final pillWidth = lerpDouble(restWidth, activeDropletWidth, lensSpringVal)!
-              .clamp(48.0, 140.0);
-          final pillHeight = lerpDouble(restHeight, activeDropletHeight, lensSpringVal)!
+          final pillWidth = ((slotWidth + (liftedW - slotWidth) * liftOvershoot) * (1.0 + squash))
+              .clamp(48.0, 148.0);
+          final pillHeight = ((restHeight + (liftedH - restHeight) * liftOvershoot) * (1.0 - squash * 0.6))
               .clamp(44.0, 104.0);
 
-          final currentTabPos = _positionController.value;
-          final centerX = (currentTabPos + 0.5) * tabWidth;
-          // At rest, clamp with a 4px inset so the leftmost/rightmost pill curve is concentric with the bar's 33px curve
-          final minLeft = lerpDouble(4.0, -6.0, clampedLens)!;
-          final maxLeft = lerpDouble(
-            totalWidth - pillWidth - 4.0,
+          final currentSlot = _xSpring.value;
+          final centerX = _barPad + (currentSlot + 0.5) * slotWidth;
+
+          final minLeft = ui.lerpDouble(_barPad, -6.0, clampedLift)!;
+          final maxLeft = ui.lerpDouble(
+            totalWidth - pillWidth - _barPad,
             totalWidth - pillWidth + 6.0,
-            clampedLens,
+            clampedLift,
           )!;
-          final pillLeft = (centerX - pillWidth / 2).clamp(minLeft, maxLeft);
-          final pillTop = (_barHeight - pillHeight) / 2;
+          final pillLeft = maxLeft < minLeft
+              ? (totalWidth - pillWidth) * 0.5
+              : (centerX - pillWidth * 0.5).clamp(minLeft, maxLeft);
+          final pillTop = (_barHeight - pillHeight) * 0.5;
           final dropletRect = Rect.fromLTWH(pillLeft, pillTop, pillWidth, pillHeight);
+          final dropletRRect = RRect.fromRectAndRadius(
+            dropletRect,
+            Radius.circular(pillHeight * 0.5),
+          );
+
+          // Resting pill rectangle (stays true pill at slot position while fading out on lift)
+          final restLeft = (_barPad + currentSlot * slotWidth)
+              .clamp(_barPad, math.max(_barPad, totalWidth - slotWidth - _barPad))
+              .toDouble();
+          final restRect = Rect.fromLTWH(restLeft, _barPad, slotWidth, restHeight);
+          final restAlpha = (1.0 - clampedLift * 1.85).clamp(0.0, 1.0);
+
+          final activeAccent = isDark ? _accentDark : _accentLight;
+          final idleInk = isDark
+              ? Colors.white.withValues(alpha: 0.94)
+              : Colors.black.withValues(alpha: 0.86);
+
+          // Prepare live GPU shader filter when droplet is lifted
+          ui.ImageFilter? gpuLensFilter;
+          if (canUseGpuRefraction && clampedLift > 0.008) {
+            _shaderToggle = !_shaderToggle;
+            final shader = _shaderToggle ? _shaderA! : _shaderB!;
+            final strengthMult = (sigma / 24.0).clamp(0.65, 1.35);
+            shader
+              ..setFloat(0, pillWidth * dpr)
+              ..setFloat(1, pillHeight * dpr)
+              ..setFloat(2, liftOvershoot)
+              ..setFloat(3, dpr)
+              ..setFloat(4, isDark ? 1.0 : 0.0)
+              ..setFloat(5, strengthMult);
+            gpuLensFilter = ui.ImageFilter.shader(shader);
+          }
+
+          // Fast frost-melt transition inside droplet: bar sigma at rest -> 0.0px pure crystal glass on lift
+          final meltT = (1.0 - clampedLift).clamp(0.0, 1.0);
+          final dropletFrostSigma = sigma > 0 ? sigma * meltT * meltT * meltT : 0.0;
 
           return MouseRegion(
             cursor: SystemMouseCursors.click,
             onHover: (event) {
               if (_isInteracting) return;
-              final index = _xToTabPosition(event.localPosition.dx, totalWidth)
-                  .round().clamp(0, _tabCount - 1);
+              _pointerLightX = (event.localPosition.dx / math.max(totalWidth, 1.0)).clamp(0.0, 1.0);
+              final index = _dxToSlot(event.localPosition.dx, totalWidth)
+                  .round()
+                  .clamp(0, _tabCount - 1);
               if (_hoverIndex == index && _previewing) return;
               _previewing = true;
               _hoverIndex = index;
-              _springToIndex(index.toDouble());
-              _springLensTo(0.56);
+              _setSpring(_xSpring, index.toDouble(), config: _ZakiSprings.snap);
+              _setSpring(_liftSpring, 0.82, config: _ZakiSprings.lift);
             },
             onExit: (_) {
               _previewing = false;
               if (_isInteracting) return;
               _hoverIndex = widget.selectedIndex;
-              _springToIndex(_hoverIndex.toDouble());
-              _springLensTo(0);
+              _setSpring(_xSpring, _hoverIndex.toDouble(), config: _ZakiSprings.snap);
+              _setSpring(_liftSpring, 0.0, config: _ZakiSprings.settle);
             },
             child: Listener(
               behavior: HitTestBehavior.opaque,
@@ -475,142 +747,231 @@ class _LiquidGlassNavBarState extends ConsumerState<_LiquidGlassNavBar>
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onHorizontalDragUpdate: (_) {},
-                child: Stack(
-                  alignment: Alignment.center,
-                  clipBehavior: Clip.none,
-                  children: [
-                    // ── 1. Creamy Frosted Blur Bar Capsule (punches out blur inside the clear droplet when sliding, like Picture 2) ──
-                    Positioned.fill(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(_barHeight / 2),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.10),
-                              blurRadius: 24,
-                              blurStyle: BlurStyle.outer,
+                child: Transform.scale(
+                  scaleX: barGrowX,
+                  scaleY: 1.0,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    clipBehavior: Clip.none,
+                    children: [
+                      // ── 1. Bar Outer Shadow (--lg-shadow) + Frosted Glass Capsule ──
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(_barHeight * 0.5),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: isDark ? 0.38 : 0.10),
+                                blurRadius: 28,
+                                offset: const Offset(0, 8),
+                                blurStyle: BlurStyle.outer,
+                              ),
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
+                                blurRadius: 3,
+                                offset: const Offset(0, 1),
+                                blurStyle: BlurStyle.outer,
+                              ),
+                            ],
+                          ),
+                          child: ClipPath(
+                            clipper: _BarMinusDropletClipper(
+                              barRadius: _barHeight * 0.5,
+                              dropletRect: dropletRect,
+                              isLifted: clampedLift > 0.01 && sigma > 0,
                             ),
-                          ],
+                            child: BackdropFilter(
+                              enabled: sigma > 0,
+                              filter: ui.ImageFilter.compose(
+                                outer: _glassColorMatrix(
+                                  saturate: isDark ? 1.60 : 1.85,
+                                  brightness: isDark ? 0.97 : 1.04,
+                                ),
+                                inner: ui.ImageFilter.blur(
+                                  sigmaX: sigma,
+                                  sigmaY: sigma,
+                                ),
+                              ),
+                              child: CustomPaint(
+                                foregroundPainter: _TouchBloomPainter(
+                                  lightX: _pointerLightX,
+                                  intensity: swellVal.clamp(0.0, 1.0),
+                                  isDark: isDark,
+                                ),
+                                child: ColoredBox(color: glassColor),
+                              ),
+                            ),
+                          ),
                         ),
+                      ),
+
+                      // ── 1b. Bar Diagonal Specular Rim (merges cleanly into lifted droplet meniscus) ──
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: ClipPath(
+                            clipper: _BarMinusDropletClipper(
+                              barRadius: _barHeight * 0.5,
+                              dropletRect: dropletRect.deflate(1.2),
+                              isLifted: clampedLift > 0.14 && sigma > 0,
+                            ),
+                            child: CustomPaint(
+                              painter: _OuterCapsuleRimPainter(isDark: isDark),
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      // ── 2. Working Resting Frosted Selection Pill (.lg-track__select) ──
+                      if (restAlpha > 0.01)
+                        Positioned.fromRect(
+                          rect: restRect,
+                          child: IgnorePointer(
+                            child: CustomPaint(
+                              painter: _RestingFrostedPillPainter(
+                                isDark: isDark,
+                                alpha: restAlpha,
+                              ),
+                            ),
+                          ),
+                        ),
+
+                      // ── 3. Big Lifted Liquid Glass Droplet Lens (Placed BEHIND Tab Row so icons stay razor-sharp!) ──
+                      if (clampedLift > 0.01 && sigma > 0)
+                        Positioned.fromRect(
+                          rect: dropletRect,
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(pillHeight * 0.5),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(
+                                      alpha: (isDark ? 0.38 : 0.18) * clampedLift,
+                                    ),
+                                    blurRadius: 24 * clampedLift + 2,
+                                    offset: Offset(0, 7 * clampedLift),
+                                    blurStyle: BlurStyle.outer,
+                                  ),
+                                ],
+                              ),
+                              child: canUseGpuRefraction
+                                  ? ClipRRect(
+                                      borderRadius: BorderRadius.circular(pillHeight * 0.5),
+                                      child: BackdropFilter(
+                                        enabled: dropletFrostSigma > 0.15,
+                                        filter: ui.ImageFilter.blur(
+                                          sigmaX: dropletFrostSigma,
+                                          sigmaY: dropletFrostSigma,
+                                        ),
+                                        child: BackdropFilter(
+                                          enabled: gpuLensFilter != null,
+                                          filter: gpuLensFilter ??
+                                              ui.ImageFilter.blur(sigmaX: 0, sigmaY: 0),
+                                          child: ColoredBox(
+                                            color: glassColor.withValues(
+                                              alpha: glassColor.a * meltT * meltT,
+                                            ),
+                                            child: const SizedBox.expand(),
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  : Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        RawMagnifier(
+                                          size: Size(pillWidth, pillHeight),
+                                          magnificationScale: 1.0 + (0.16 * clampedLift),
+                                          decoration: MagnifierDecoration(
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(pillHeight * 0.5),
+                                            ),
+                                          ),
+                                        ),
+                                        CustomPaint(
+                                          painter: _FallbackDropletRimPainter(
+                                            isDark: isDark,
+                                            liftFactor: clampedLift,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                          ),
+                        ),
+
+                      // ── 4a. Tab Row Outside Lifted Droplet (idle outline glyphs while lens is lifted) ──
+                      Positioned.fill(
                         child: ClipPath(
                           clipper: _BarMinusDropletClipper(
-                            barRadius: _barHeight / 2,
+                            barRadius: _barHeight * 0.5 + 24.0,
                             dropletRect: dropletRect,
-                            punchFactor: clampedLens,
+                            isLifted: clampedLift > 0.02,
                           ),
-                          child: BackdropFilter(
-                            enabled: sigma > 0,
-                            filter: ImageFilter.blur(
-                              sigmaX: sigma,
-                              sigmaY: sigma,
-                            ),
-                            child: Container(
-                              color: glassColor,
-                              foregroundDecoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: isDark
-                                      ? [
-                                          Colors.white.withValues(alpha: 0.10),
-                                          Colors.white.withValues(alpha: 0.03),
-                                          Colors.black.withValues(alpha: 0.18),
-                                        ]
-                                      : [
-                                          Colors.white.withValues(alpha: 0.55),
-                                          Colors.white.withValues(alpha: 0.25),
-                                        ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    // ── 1b. Outer Bar Specular Glass Rim (Picture 1 & 2) ──
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: CustomPaint(
-                          painter: _OuterCapsuleRimPainter(isDark: isDark),
-                        ),
-                      ),
-                    ),
-
-                    // ── 2. Bouncy Pill / Clear Magnifying Liquid Droplet (Placed BEHIND Tab Icons Row!) ──
-                    Positioned(
-                      left: pillLeft,
-                      top: pillTop,
-                      width: pillWidth,
-                      height: pillHeight,
-                      child: IgnorePointer(
-                        child: Stack(
-                          fit: StackFit.expand,
-                          clipBehavior: Clip.none,
-                          children: [
-                            // When sliding/bouncing (Picture 2): Real optical RawMagnifier reveals the sharp,
-                            // unblurred, magnified background through the frosted bar!
-                            if (clampedLens > 0.02)
-                              Opacity(
-                                opacity: (clampedLens * 1.25).clamp(0.0, 1.0),
-                                child: RawMagnifier(
-                                  size: Size(pillWidth, pillHeight),
-                                  magnificationScale: 1.0 + (0.22 * clampedLens),
-                                  decoration: MagnifierDecoration(
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(pillHeight / 2),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: _barPad),
+                            child: Row(
+                              children: List.generate(_tabCount, (i) {
+                                final isRestSelected =
+                                    clampedLift <= 0.02 && i == widget.selectedIndex;
+                                return Expanded(
+                                  child: Semantics(
+                                    button: true,
+                                    selected: i == widget.selectedIndex,
+                                    onTap: () => widget.onTabSelected(i),
+                                    child: _TabDestinationItem(
+                                      spec: tabs[i],
+                                      showActiveGlyph: isRestSelected,
+                                      color: isRestSelected ? activeAccent : idleInk,
+                                      scale: 1.0,
+                                      liftY: 0.0,
+                                      isDark: isDark,
                                     ),
-                                    shadows: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(alpha: 0.38 * clampedLens),
-                                        blurRadius: 18,
-                                        offset: const Offset(0, 6),
-                                      ),
-                                    ],
                                   ),
-                                ),
-                              ),
-
-                            // Resting Frosted Pillow (Picture 1) morphing into Clear Droplet Rim (Picture 2)
-                            CustomPaint(
-                              painter: _LiquidGlassPillPainter(
-                                isDark: isDark,
-                                dropletFactor: clampedLens,
-                                velocityX: _velocityX + _positionController.velocity * 2.0,
-                              ),
+                                );
+                              }),
                             ),
-                          ],
+                          ),
                         ),
                       ),
-                    ),
 
-                    // ── 3. All 5 Tab Destinations (Rendered ON TOP of the Droplet in crisp white, matching Picture 1 & 2) ──
-                    Row(
-                      children: List.generate(_tabCount, (i) {
-                        final dist = (currentTabPos - i).abs();
-                        final proximity = (1.0 - dist).clamp(0.0, 1.0);
-                        // Bouncy magnification as the pill/droplet glides under each tab
-                        final magnifyScale = 1.0 + (proximity * (0.05 + 0.10 * clampedLens));
-                        final isSelected = proximity > 0.45;
-                        return Expanded(
-                          child: Semantics(
-                            button: true,
-                            selected: i == widget.selectedIndex,
-                            onTap: () => widget.onTabSelected(i),
-                            child: Transform.scale(
-                              scale: magnifyScale,
-                              child: _TabDestinationItem(
-                                spec: tabs[i],
-                                isSelected: isSelected,
-                                proximity: proximity,
-                                isDark: isDark,
+                      // ── 4b. Tab Row Inside Lifted Droplet (crisp hovering filled #0091FF glyphs right up to capsule rim!) ──
+                      if (clampedLift > 0.02)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: ClipPath(
+                              clipper: _InsideDropletClipper(dropletRRect: dropletRRect),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: _barPad),
+                                child: Row(
+                                  children: List.generate(_tabCount, (i) {
+                                    final slotCenter = _barPad + (i + 0.5) * slotWidth;
+                                    final halfReach = math.max(pillWidth * 0.55, slotWidth * 0.6);
+                                    final coverage = (1.0 -
+                                            ((dropletRect.center.dx - slotCenter).abs() /
+                                                halfReach))
+                                        .clamp(0.0, 1.0);
+                                    final hoverScale =
+                                        1.0 + 0.11 * coverage * clampedLift;
+                                    final hoverLiftY = -2.6 * coverage * clampedLift;
+                                    return Expanded(
+                                      child: _TabDestinationItem(
+                                        spec: tabs[i],
+                                        showActiveGlyph: true,
+                                        color: activeAccent,
+                                        scale: hoverScale,
+                                        liftY: hoverLiftY,
+                                        isDark: isDark,
+                                      ),
+                                    );
+                                  }),
+                                ),
                               ),
                             ),
                           ),
-                        );
-                      }),
-                    ),
-                  ],
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -630,63 +991,74 @@ class _TabSpec {
 
 class _TabDestinationItem extends StatelessWidget {
   final _TabSpec spec;
-  final bool isSelected;
-  final double proximity;
+  final bool showActiveGlyph;
+  final Color color;
+  final double scale;
+  final double liftY;
   final bool isDark;
 
   const _TabDestinationItem({
     required this.spec,
-    required this.isSelected,
-    required this.proximity,
+    required this.showActiveGlyph,
+    required this.color,
+    required this.scale,
+    required this.liftY,
     required this.isDark,
   });
 
   @override
   Widget build(BuildContext context) {
-    final activeColor = isDark ? Colors.white : Colors.black;
-    final inactiveColor = isDark
-        ? Colors.white.withValues(alpha: 0.78)
-        : Colors.black.withValues(alpha: 0.65);
-    final color = Color.lerp(inactiveColor, activeColor, proximity)!;
-
     return SizedBox(
       height: 66,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            isSelected ? spec.activeIcon : spec.icon,
-            size: 24,
-            color: color,
-          ),
-          const SizedBox(height: 3),
-          Text(
-            spec.label,
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              color: color,
-              letterSpacing: -0.2,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 2),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Transform.translate(
+              offset: Offset(0, liftY),
+              child: Transform.scale(
+                scale: scale,
+                child: Icon(
+                  showActiveGlyph ? spec.activeIcon : spec.icon,
+                  size: 25,
+                  color: color,
+                ),
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: 3),
+            Transform.scale(
+              scale: 1.0 + (scale - 1.0) * 0.45,
+              child: Text(
+                spec.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                  letterSpacing: 0.05,
+                  height: 1.1,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// Clips the outer bar to its capsule RRect, and when the magnifying droplet is active
-/// (Picture 2), subtracts the droplet oval so the area inside the droplet is unblurred!
+/// Subtracts the full lifted droplet capsule (no concentric inner ring) when `isLifted` is true.
 class _BarMinusDropletClipper extends CustomClipper<Path> {
   final double barRadius;
   final Rect dropletRect;
-  final double punchFactor;
+  final bool isLifted;
 
   const _BarMinusDropletClipper({
     required this.barRadius,
     required this.dropletRect,
-    required this.punchFactor,
+    required this.isLifted,
   });
 
   @override
@@ -695,18 +1067,13 @@ class _BarMinusDropletClipper extends CustomClipper<Path> {
       ..addRRect(
         RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(barRadius)),
       );
-    if (punchFactor <= 0.08) {
+    if (!isLifted || dropletRect.isEmpty) {
       return barPath;
     }
-    // Smoothly expand the clear unblurred hole inside the droplet
-    final holeRect = Rect.fromCenter(
-      center: dropletRect.center,
-      width: dropletRect.width * punchFactor.clamp(0.0, 1.0),
-      height: dropletRect.height * punchFactor.clamp(0.0, 1.0),
-    );
+    final hole = dropletRect.deflate(0.45);
     final holePath = Path()
       ..addRRect(
-        RRect.fromRectAndRadius(holeRect, Radius.circular(holeRect.height / 2)),
+        RRect.fromRectAndRadius(hole, Radius.circular(hole.height * 0.5)),
       );
     return Path.combine(PathOperation.difference, barPath, holePath);
   }
@@ -715,10 +1082,62 @@ class _BarMinusDropletClipper extends CustomClipper<Path> {
   bool shouldReclip(covariant _BarMinusDropletClipper old) =>
       old.barRadius != barRadius ||
       old.dropletRect != dropletRect ||
-      old.punchFactor != punchFactor;
+      old.isLifted != isLifted;
 }
 
-/// Paints the delicate directional glass specular edge around the outer capsule bar (Picture 1 & 2)
+/// Clips strictly INSIDE the lifted droplet capsule so icons fill in blue right at the glass boundary.
+class _InsideDropletClipper extends CustomClipper<Path> {
+  final RRect dropletRRect;
+
+  const _InsideDropletClipper({required this.dropletRRect});
+
+  @override
+  Path getClip(Size size) => Path()..addRRect(dropletRRect);
+
+  @override
+  bool shouldReclip(covariant _InsideDropletClipper old) =>
+      old.dropletRRect != dropletRRect;
+}
+
+/// Light bloom under the finger (.lg-glass::after in zakisheriff/Liquid-Glass/src/styles/base.css).
+class _TouchBloomPainter extends CustomPainter {
+  final double lightX;
+  final double intensity;
+  final bool isDark;
+
+  const _TouchBloomPainter({
+    required this.lightX,
+    required this.intensity,
+    required this.isDark,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (intensity <= 0.01 || size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final alignX = (lightX * 2.0 - 1.0).clamp(-1.0, 1.0);
+    final glowAlpha = (isDark ? 0.16 : 0.45) * intensity;
+    final paint = Paint()
+      ..shader = RadialGradient(
+        center: Alignment(alignX, 0.0),
+        radius: 0.85,
+        colors: [
+          Colors.white.withValues(alpha: glowAlpha),
+          Colors.white.withValues(alpha: 0.0),
+        ],
+      ).createShader(rect);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, Radius.circular(size.height * 0.5)),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _TouchBloomPainter old) =>
+      old.lightX != lightX || old.intensity != intensity || old.isDark != isDark;
+}
+
+/// Baked diagonal specular hairline rim on the outer capsule bar (refraction.ts lines 290-300).
 class _OuterCapsuleRimPainter extends CustomPainter {
   final bool isDark;
   const _OuterCapsuleRimPainter({required this.isDark});
@@ -726,28 +1145,30 @@ class _OuterCapsuleRimPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = (Offset.zero & size).deflate(0.5);
-    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(size.height / 2));
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(size.height * 0.5));
 
     final rimPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.9
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
+      ..strokeWidth = 0.85
+      ..shader = SweepGradient(
+        center: Alignment.center,
+        transform: const GradientRotation(math.pi * 0.25),
         colors: isDark
             ? [
-                Colors.white.withValues(alpha: 0.38),
-                Colors.white.withValues(alpha: 0.08),
-                Colors.white.withValues(alpha: 0.06),
-                Colors.white.withValues(alpha: 0.30),
+                Colors.white.withValues(alpha: 0.28), // bottom-right internal reflection
+                Colors.white.withValues(alpha: 0.07), // bottom-left dim
+                Colors.white.withValues(alpha: 0.42), // top-left primary light
+                Colors.white.withValues(alpha: 0.07), // top-right dim
+                Colors.white.withValues(alpha: 0.28),
               ]
             : [
-                Colors.black.withValues(alpha: 0.10),
-                Colors.black.withValues(alpha: 0.04),
-                Colors.black.withValues(alpha: 0.04),
-                Colors.black.withValues(alpha: 0.12),
+                Colors.white.withValues(alpha: 0.65),
+                Colors.black.withValues(alpha: 0.06),
+                Colors.white.withValues(alpha: 0.85),
+                Colors.black.withValues(alpha: 0.06),
+                Colors.white.withValues(alpha: 0.65),
               ],
-        stops: const [0.0, 0.35, 0.65, 1.0],
+        stops: const [0.0, 0.25, 0.50, 0.75, 1.0],
       ).createShader(rect);
 
     canvas.drawRRect(rrect, rimPaint);
@@ -757,144 +1178,128 @@ class _OuterCapsuleRimPainter extends CustomPainter {
   bool shouldRepaint(covariant _OuterCapsuleRimPainter old) => old.isDark != isDark;
 }
 
-/// Paints:
-/// - At rest (`dropletFactor == 0`): the luminous frosted milky-glass pillow (Picture 1)
-/// - When dragging/bouncing (`dropletFactor -> 1`): the crystal-clear optical lens bevel & meniscus rim (Picture 2)
-class _LiquidGlassPillPainter extends CustomPainter {
+/// Working resting luminous frosted pillow (.lg-track__select).
+class _RestingFrostedPillPainter extends CustomPainter {
   final bool isDark;
-  final double dropletFactor;
-  final double velocityX;
+  final double alpha;
 
-  const _LiquidGlassPillPainter({
+  const _RestingFrostedPillPainter({
     required this.isDark,
-    required this.dropletFactor,
-    required this.velocityX,
+    required this.alpha,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (alpha <= 0.01) return;
     final rect = Offset.zero & size;
-    final radius = Radius.circular(size.height / 2);
+    final radius = Radius.circular(size.height * 0.5);
     final rrect = RRect.fromRectAndRadius(rect, radius);
-    final restAlpha = (1.0 - dropletFactor).clamp(0.0, 1.0);
 
-    // ── A. Resting Luminous Frosted Glass Pillow (Picture 1) ──
-    if (restAlpha > 0.01) {
-      if (isDark) {
-        // Radial inner frosted glow (brighter around the pillow edge, soft translucent center)
-        final radialPaint = Paint()
-          ..shader = RadialGradient(
-            center: const Alignment(-0.15, -0.2),
-            radius: 0.78,
-            colors: [
-              Colors.white.withValues(alpha: 0.12 * restAlpha),
-              Colors.white.withValues(alpha: 0.22 * restAlpha),
-              Colors.white.withValues(alpha: 0.32 * restAlpha),
-            ],
-            stops: const [0.0, 0.68, 1.0],
-          ).createShader(rect);
-        canvas.drawRRect(rrect, radialPaint);
-
-        // Top-left to bottom-right milky glass sheen
-        final sheenPaint = Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Colors.white.withValues(alpha: 0.24 * restAlpha),
-              Colors.white.withValues(alpha: 0.06 * restAlpha),
-              Colors.white.withValues(alpha: 0.16 * restAlpha),
-            ],
-            stops: const [0.0, 0.55, 1.0],
-          ).createShader(rect);
-        canvas.drawRRect(rrect, sheenPaint);
-
-        // Crisp frosted pillow rim
-        final restRimPaint = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.9
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Colors.white.withValues(alpha: 0.45 * restAlpha),
-              Colors.white.withValues(alpha: 0.12 * restAlpha),
-              Colors.white.withValues(alpha: 0.28 * restAlpha),
-            ],
-          ).createShader(rect);
-        canvas.drawRRect(rrect.deflate(0.5), restRimPaint);
-      } else {
-        // Light mode: delicate translucent frosted glass pillow (never a solid white blob)
-        final lightPillowPaint = Paint()
-          ..shader = RadialGradient(
-            center: const Alignment(-0.15, -0.2),
-            radius: 0.80,
-            colors: [
-              Colors.black.withValues(alpha: 0.05 * restAlpha),
-              Colors.black.withValues(alpha: 0.09 * restAlpha),
-              Colors.black.withValues(alpha: 0.13 * restAlpha),
-            ],
-            stops: const [0.0, 0.70, 1.0],
-          ).createShader(rect);
-        canvas.drawRRect(rrect, lightPillowPaint);
-
-        final lightRimPaint = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.9
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Colors.white.withValues(alpha: 0.75 * restAlpha),
-              Colors.black.withValues(alpha: 0.06 * restAlpha),
-              Colors.black.withValues(alpha: 0.12 * restAlpha),
-            ],
-          ).createShader(rect);
-        canvas.drawRRect(rrect.deflate(0.5), lightRimPaint);
-      }
-    }
-
-    // ── B. Active Clear Magnifying Liquid Droplet Bevel & Rim (Picture 2) ──
-    if (dropletFactor > 0.01) {
-      // Peripheral glass lens refraction bevel (center 0.0..0.76 is 100% clear so the magnified image is sharp)
-      final bevelPaint = Paint()
+    if (isDark) {
+      final radialPaint = Paint()
         ..shader = RadialGradient(
-          center: Alignment.center,
-          radius: 0.52,
+          center: const Alignment(-0.15, -0.2),
+          radius: 0.80,
           colors: [
-            Colors.transparent,
-            Colors.transparent,
-            Colors.black.withValues(alpha: 0.22 * dropletFactor),
-            Colors.white.withValues(alpha: 0.26 * dropletFactor),
+            Colors.white.withValues(alpha: 0.11 * alpha),
+            Colors.white.withValues(alpha: 0.19 * alpha),
+            Colors.white.withValues(alpha: 0.28 * alpha),
           ],
-          stops: const [0.0, 0.76, 0.91, 1.0],
+          stops: const [0.0, 0.70, 1.0],
         ).createShader(rect);
-      canvas.drawRRect(rrect, bevelPaint);
+      canvas.drawRRect(rrect, radialPaint);
 
-      // Crisp specular glass meniscus arc at top and bottom of the droplet (matching Picture 2)
-      final tilt = (velocityX * 0.015).clamp(-0.25, 0.25);
-      final dropletRimPaint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.25
+      final sheenPaint = Paint()
         ..shader = LinearGradient(
-          begin: Alignment(-tilt, -1.0),
-          end: Alignment(tilt, 1.0),
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
           colors: [
-            Colors.white.withValues(alpha: 0.68 * dropletFactor),
-            Colors.white.withValues(alpha: 0.12 * dropletFactor),
-            Colors.white.withValues(alpha: 0.12 * dropletFactor),
-            Colors.white.withValues(alpha: 0.52 * dropletFactor),
+            Colors.white.withValues(alpha: 0.20 * alpha),
+            Colors.white.withValues(alpha: 0.05 * alpha),
+            Colors.white.withValues(alpha: 0.14 * alpha),
           ],
-          stops: const [0.0, 0.32, 0.68, 1.0],
+          stops: const [0.0, 0.55, 1.0],
         ).createShader(rect);
-      canvas.drawRRect(rrect.deflate(0.6), dropletRimPaint);
+      canvas.drawRRect(rrect, sheenPaint);
+
+      final restRimPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.85
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Colors.white.withValues(alpha: 0.42 * alpha),
+            Colors.white.withValues(alpha: 0.10 * alpha),
+            Colors.white.withValues(alpha: 0.26 * alpha),
+          ],
+        ).createShader(rect);
+      canvas.drawRRect(rrect.deflate(0.5), restRimPaint);
+    } else {
+      final lightFill = Paint()
+        ..color = Colors.black.withValues(alpha: 0.075 * alpha);
+      canvas.drawRRect(rrect, lightFill);
+
+      final lightRimPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.85
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Colors.white.withValues(alpha: 0.78 * alpha),
+            Colors.black.withValues(alpha: 0.05 * alpha),
+            Colors.black.withValues(alpha: 0.10 * alpha),
+          ],
+        ).createShader(rect);
+      canvas.drawRRect(rrect.deflate(0.5), lightRimPaint);
     }
   }
 
   @override
-  bool shouldRepaint(covariant _LiquidGlassPillPainter old) =>
-      old.isDark != isDark ||
-      old.dropletFactor != dropletFactor ||
-      old.velocityX != velocityX;
+  bool shouldRepaint(covariant _RestingFrostedPillPainter old) =>
+      old.isDark != isDark || old.alpha != alpha;
 }
 
+/// Non-Impeller fallback iridescent droplet rim painter (used in flutter test / non-shader targets).
+class _FallbackDropletRimPainter extends CustomPainter {
+  final bool isDark;
+  final double liftFactor;
+
+  const _FallbackDropletRimPainter({
+    required this.isDark,
+    required this.liftFactor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (liftFactor <= 0.01) return;
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(size.height * 0.5));
+
+    final fillPaint = Paint()
+      ..color = Colors.white.withValues(alpha: (isDark ? 0.08 : 0.13) * liftFactor);
+    canvas.drawRRect(rrect, fillPaint);
+
+    final rimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..shader = SweepGradient(
+        center: Alignment.center,
+        transform: const GradientRotation(math.pi * 0.25),
+        colors: [
+          const Color(0xFFDCEBFF).withValues(alpha: 0.45 * liftFactor),
+          Colors.white.withValues(alpha: 0.10 * liftFactor),
+          const Color(0xFFFFE6F7).withValues(alpha: 0.62 * liftFactor),
+          Colors.white.withValues(alpha: 0.10 * liftFactor),
+          const Color(0xFFDCEBFF).withValues(alpha: 0.45 * liftFactor),
+        ],
+        stops: const [0.0, 0.25, 0.50, 0.75, 1.0],
+      ).createShader(rect);
+    canvas.drawRRect(rrect.deflate(0.5), rimPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _FallbackDropletRimPainter old) =>
+      old.isDark != isDark || old.liftFactor != liftFactor;
+}

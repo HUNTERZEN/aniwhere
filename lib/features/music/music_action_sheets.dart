@@ -1,3 +1,4 @@
+import '../../ui/widgets/pressable.dart';
 import '../../core/widgets/glass_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -619,7 +620,7 @@ void showSleepTimerSheet(BuildContext context, WidgetRef ref) {
               runSpacing: 10,
               children: durations.map((d) {
                 final isSelected = current == d;
-                return GestureDetector(
+                return Pressable(
                   onTap: () {
                     ref.read(sleepTimerProvider.notifier).setTimer(d);
                     Navigator.pop(ctx);

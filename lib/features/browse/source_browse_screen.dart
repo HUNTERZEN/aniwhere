@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../ui/widgets/pressable.dart';
 import '../../core/theme/app_colors.dart';
 import '../../data/sources/source.dart';
 
@@ -447,7 +448,7 @@ class _MediaCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Pressable(
       onTap: () {
         // URL-encode the media ID to handle IDs with slashes (e.g., "2/one-piece")
         final encodedId = Uri.encodeComponent(media.id);

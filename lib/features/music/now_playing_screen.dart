@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
+import '../../ui/widgets/pressable.dart';
 import '../../core/theme/app_colors.dart';
 import '../../data/models/music_models.dart';
 import 'music_action_sheets.dart';
@@ -14,13 +15,14 @@ import 'music_providers.dart';
 /// Opens [NowPlayingScreen] as an Apple Music iOS modal sheet with a
 /// translucent backdrop so swiping down smoothly reveals the underlying screen.
 Future<void> showNowPlayingScreen(BuildContext context) {
+  final reducedMotion = MediaQuery.disableAnimationsOf(context);
   return Navigator.of(context).push(
     PageRouteBuilder(
       opaque: false,
       barrierDismissible: false,
       barrierColor: Colors.black.withValues(alpha: 0.45),
-      transitionDuration: const Duration(milliseconds: 440),
-      reverseTransitionDuration: const Duration(milliseconds: 360),
+      transitionDuration: reducedMotion ? Duration.zero : const Duration(milliseconds: 390),
+      reverseTransitionDuration: reducedMotion ? Duration.zero : const Duration(milliseconds: 290),
       pageBuilder: (_, _, _) => const NowPlayingScreen(),
       transitionsBuilder: (_, animation, _, child) {
         final curved = CurvedAnimation(
@@ -449,7 +451,7 @@ class _SheetHeader extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         // Grabber pill (tap or swipe down to dismiss)
-        GestureDetector(
+        Pressable(
           onTap: onClose,
           behavior: HitTestBehavior.opaque,
           child: Padding(
@@ -482,7 +484,7 @@ class _SheetHeader extends ConsumerWidget {
                 child: Row(
                   children: [
                     // Small rounded squircle album art (tap to return to full Artwork view)
-                    GestureDetector(
+                    Pressable(
                       onTap: onTapMiniArtwork,
                       child: Container(
                         width: 50,
@@ -505,7 +507,7 @@ class _SheetHeader extends ConsumerWidget {
                     ),
                     const SizedBox(width: 14),
                     Expanded(
-                      child: GestureDetector(
+                      child: Pressable(
                         onTap: onTapMiniArtwork,
                         behavior: HitTestBehavior.opaque,
                         child: Column(
@@ -593,7 +595,7 @@ class _HeaderIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Pressable(
       onTap: onTap,
       child: Container(
         width: 36,
@@ -965,7 +967,7 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
                   );
                 }
 
-                return GestureDetector(
+                return Pressable(
                   key: _lineKeys[index],
                   behavior: HitTestBehavior.opaque,
                   onTap: () {
@@ -1554,7 +1556,7 @@ class _BottomActions extends ConsumerWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           // 1. Synced Lyrics Toggle Button
-          GestureDetector(
+          Pressable(
             onTap: onLyrics,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),
@@ -1590,7 +1592,7 @@ class _BottomActions extends ConsumerWidget {
               final isDownloaded = track != null && downloaded.containsKey(track.id);
               final quality = isDownloaded ? downloaded[track.id] : null;
 
-              return GestureDetector(
+              return Pressable(
                 onTap: () {
                   if (track != null) {
                     HapticFeedback.lightImpact();
@@ -1670,7 +1672,7 @@ class _BottomActions extends ConsumerWidget {
           ),
 
           // 4. Queue List Button with infinity loop badge
-          GestureDetector(
+          Pressable(
             onTap: onQueue,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),

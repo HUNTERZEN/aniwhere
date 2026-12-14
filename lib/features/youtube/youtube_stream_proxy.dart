@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 /// Cached target metadata for proxied streams
 class _ProxyTarget {
@@ -27,6 +28,7 @@ class YouTubeStreamProxy {
   YouTubeStreamProxy._();
 
   HttpServer? _server;
+  Future<void>? _starting;
   int _port = 0;
   final Map<String, _ProxyTarget> _targets = {};
   int _counter = 0;
@@ -36,8 +38,12 @@ class YouTubeStreamProxy {
   bool get isRunning => _server != null;
 
   /// Ensures the loopback HTTP server is running on 127.0.0.1
-  Future<void> ensureStarted() async {
-    if (_server != null) return;
+  Future<void> ensureStarted() {
+    if (_server != null) return Future.value();
+    return _starting ??= _bind().whenComplete(() => _starting = null);
+  }
+
+  Future<void> _bind() async {
     try {
       _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       _port = _server!.port;
@@ -113,7 +119,12 @@ class YouTubeStreamProxy {
         final probeReq = await _client.getUrl(Uri.parse(target.remoteUrl));
         probeReq.headers.set(HttpHeaders.userAgentHeader, target.userAgent);
         probeReq.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
-        final probeResp = await probeReq.close();
+        final probeResp = await probeReq.close().timeout(
+          const Duration(seconds: 6), onTimeout: () {
+            probeReq.abort();
+            throw TimeoutException('Media length probe timed out');
+          },
+        );
         final contentRange = probeResp.headers.value(HttpHeaders.contentRangeHeader);
         if (contentRange != null && contentRange.contains('/')) {
           final totalStr = contentRange.split('/').last.trim();
@@ -122,7 +133,7 @@ class YouTubeStreamProxy {
             target.totalLength = parsed;
           }
         }
-        await probeResp.drain();
+        await probeResp.listen(null).cancel();
       } catch (_) {}
     }
 
@@ -164,33 +175,90 @@ class YouTubeStreamProxy {
       return;
     }
 
-    const int chunkSize = 512 * 1024; // 512KB chunks are 100% accepted by YouTube iOS CDN
-    int current = start;
-
+    // Overlap adjacent bounded ranges so high-bitrate playback can keep reading
+    // while the CDN handles the next request. Memory is bounded per local reader.
+    // A 512 KiB audio read can represent over half a minute. Keep its reads
+    // small so a seek can resume both tracks as soon as audio is available.
+    final audio = target.mimeType.startsWith('audio/');
+    final chunkSize = audio ? 64 * 1024 : 512 * 1024;
+    final parallelReads = audio ? 1 : 2;
+    var disconnected = false;
+    response.done.then<void>((_) => disconnected = true,
+        onError: (Object _) => disconnected = true);
+    var current = start;
     try {
-      while (current <= end) {
-        final subEnd = min(current + chunkSize - 1, end);
-        final upstreamReq = await _client.getUrl(Uri.parse(target.remoteUrl));
-        upstreamReq.headers.set(HttpHeaders.userAgentHeader, target.userAgent);
-        upstreamReq.headers.set(HttpHeaders.rangeHeader, 'bytes=$current-$subEnd');
-        final upstreamResp = await upstreamReq.close();
-
-        if (upstreamResp.statusCode != HttpStatus.ok &&
-            upstreamResp.statusCode != HttpStatus.partialContent) {
-          await upstreamResp.drain();
-          break;
+      while (current <= end && !disconnected) {
+        final pending = <Future<Uint8List>>[];
+        for (var i = 0; i < parallelReads && current <= end; i++) {
+          final last = min(current + chunkSize - 1 - (audio ? current % chunkSize : 0), end);
+          pending.add(_readChunk(target, current, last));
+          current = last + 1;
         }
-
-        await response.addStream(upstreamResp);
-        current = subEnd + 1;
+        for (final bytes in await Future.wait(pending)) {
+          response.add(bytes);
+        }
+        await response.flush();
       }
     } catch (_) {
-      // Client disconnected (e.g., seek, stop, or pause)
+      // A seek can close the downstream socket while upstream requests finish.
+      // Closing a short response also signals a failed transfer to the player.
     } finally {
       try {
         await response.close();
       } catch (_) {}
     }
+  }
+
+  Future<Uint8List> _readChunk(_ProxyTarget target, int start, int end) async {
+    const timeout = Duration(seconds: 6);
+    final data = Uint8List(end - start + 1);
+    var offset = 0;
+    var failures = 0;
+    while (offset < data.length) {
+      final first = start + offset;
+      HttpClientRequest? request;
+      try {
+        request = await _client.getUrl(Uri.parse(target.remoteUrl));
+        request.headers.set(HttpHeaders.userAgentHeader, target.userAgent);
+        request.headers.set(HttpHeaders.rangeHeader, 'bytes=$first-$end');
+        final upstream = await request.close().timeout(timeout);
+        final range = upstream.headers.value(HttpHeaders.contentRangeHeader);
+        final last = range == null ? null : _rangeEnd(range, first, end, target.totalLength);
+        final wholeFile = upstream.statusCode == HttpStatus.ok && first == 0 &&
+            end + 1 == target.totalLength;
+        if (!(upstream.statusCode == HttpStatus.partialContent && last != null) && !wholeFile) {
+          await upstream.listen(null).cancel();
+          throw const HttpException('Upstream returned an unexpected media range');
+        }
+
+        final limit = (last ?? end) - start + 1;
+        await for (final bytes in upstream.timeout(timeout)) {
+          if (offset + bytes.length > limit) {
+            offset = first - start;
+            throw const HttpException('Media exceeded the advertised range');
+          }
+          data.setRange(offset, offset + bytes.length, bytes);
+          offset += bytes.length;
+        }
+        if (offset < limit) throw const HttpException('Incomplete media range');
+      } catch (_) {
+        request?.abort();
+        if (++failures >= 3) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 120 * failures));
+      }
+    }
+    return data;
+  }
+
+  static final _contentRange = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$');
+
+  static int? _rangeEnd(String header, int start, int end, int total) {
+    final match = _contentRange.firstMatch(header);
+    if (match == null || int.parse(match[1]!) != start || int.parse(match[3]!) != total) {
+      return null;
+    }
+    final last = int.parse(match[2]!);
+    return last >= start && last <= end ? last : null;
   }
 
   /// Stops the proxy server

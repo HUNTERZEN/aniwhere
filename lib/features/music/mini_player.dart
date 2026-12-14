@@ -1,3 +1,4 @@
+import '../../ui/widgets/pressable.dart';
 import '../../core/widgets/glass_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -261,7 +262,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                   const SizedBox(width: 2),
 
                   // 3-dots Menu button
-                  GestureDetector(
+                  Pressable(
                     onTap: () {
                       HapticFeedback.lightImpact();
                       showTrackOptionsSheet(context, ref, track);

@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:google_fonts/google_fonts.dart';
+import '../../ui/widgets/pressable.dart';
 import '../../core/theme/app_colors.dart';
 import '../../data/sources/source.dart';
 import '../../data/sources/source_registry.dart';
@@ -427,7 +428,7 @@ class _FilterChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return GestureDetector(
+    return Pressable(
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
@@ -474,7 +475,7 @@ class _MediaCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Pressable(
       onTap: () {
         // URL-encode the media ID to handle IDs with slashes (e.g., "2/one-piece")
         final encodedId = Uri.encodeComponent(media.id);
@@ -651,7 +652,7 @@ class _BrowseSegmentedControl extends StatelessWidget {
     final activeColor = Color.lerp(unselectedColor, selectedColor, t)!;
 
     return Expanded(
-      child: GestureDetector(
+      child: Pressable(
         onTap: () => onTap(index),
         behavior: HitTestBehavior.opaque,
         child: SizedBox(

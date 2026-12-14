@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
+import '../../ui/widgets/pressable.dart';
 import '../../core/theme/app_colors.dart';
 import '../../data/models/music_models.dart';
 import '../../ui/widgets/glass_app_bar.dart';
@@ -182,7 +183,7 @@ class _GenreChipsRow extends ConsumerWidget {
           final genre = _genres[index];
           final isSelected = genre == selected;
 
-          return GestureDetector(
+          return Pressable(
             onTap: () {
               ref.read(selectedGenreProvider.notifier).state = genre;
             },
@@ -251,7 +252,7 @@ class _AlbumsAndSinglesRow extends ConsumerWidget {
         itemCount: albums.length,
         itemBuilder: (context, index) {
           final album = albums[index];
-          return GestureDetector(
+          return Pressable(
             onTap: () => _openAlbumDetails(context, ref, album),
             child: Container(
               width: 150,
@@ -550,7 +551,7 @@ class _TrackCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return GestureDetector(
+    return Pressable(
       onTap: () {
         ref.read(musicPlayerProvider.notifier).playTrack(
               track,
@@ -701,7 +702,7 @@ class _PlaylistGrid extends ConsumerWidget {
         itemCount: playlists.length,
         itemBuilder: (context, index) {
           final pl = playlists[index];
-          return GestureDetector(
+          return Pressable(
             onTap: () {
               if (pl.tracks.isNotEmpty) {
                 ref.read(musicPlayerProvider.notifier).playTrack(
@@ -937,7 +938,7 @@ class _LikedSongsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Pressable(
       onTap: onTap,
       child: Container(
         width: 140,
@@ -1006,7 +1007,7 @@ class _PlaylistCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return GestureDetector(
+    return Pressable(
       onTap: onTap,
       child: Container(
         width: 140,
@@ -1090,7 +1091,7 @@ class _CreatePlaylistCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return GestureDetector(
+    return Pressable(
       onTap: onTap,
       child: Container(
         width: 120,

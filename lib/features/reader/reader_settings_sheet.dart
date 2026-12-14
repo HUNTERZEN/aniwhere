@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 
+import '../../ui/widgets/pressable.dart';
 import '../../core/theme/app_colors.dart';
 import '../../data/models/app_settings.dart';
 import 'reader_providers.dart';
@@ -242,7 +243,7 @@ class _BackgroundSelector extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: ReaderBackground.values.map((bg) {
         final isSelected = value == bg;
-        return GestureDetector(
+        return Pressable(
           onTap: () => onChanged(bg),
           child: Column(
             children: [

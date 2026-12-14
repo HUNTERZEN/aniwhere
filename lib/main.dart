@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart' as material show ThemeMode;
 import 'package:flutter/material.dart' hide ThemeMode;
 import 'package:flutter/services.dart';
@@ -76,6 +77,12 @@ class AniwhereApp extends ConsumerWidget {
           theme: AppTheme.lightTheme(lightDynamic),
           darkTheme: AppTheme.darkTheme(darkDynamic),
           themeMode: flutterThemeMode,
+          scrollBehavior: !reduceMotion && defaultTargetPlatform == TargetPlatform.android
+              ? const MaterialScrollBehavior().copyWith(
+                  physics: const BouncingScrollPhysics(parent: RangeMaintainingScrollPhysics()),
+                  overscroll: false,
+                )
+              : null,
           themeAnimationDuration: reduceMotion ? Duration.zero : kThemeAnimationDuration,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),

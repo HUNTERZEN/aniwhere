@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../ui/widgets/pressable.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/providers.dart';
 import '../../core/widgets/glass_widgets.dart';
@@ -323,7 +324,7 @@ class _LibraryGridItem extends ConsumerWidget {
     final progress = _calculateProgress();
     final unreadCount = _calculateUnread();
 
-    return GestureDetector(
+    return Pressable(
       onTap: () {
         final source = ref.read(sourceByIdProvider(entry.sourceName));
         if (source != null) {
@@ -1322,7 +1323,7 @@ class _LibrarySegmentedControl extends StatelessWidget {
                       final textColor = Color.lerp(unselectedColor, selectedColor, t)!;
 
                       return Expanded(
-                        child: GestureDetector(
+                        child: Pressable(
                           onTap: () => onTap(index),
                           behavior: HitTestBehavior.opaque,
                           child: Container(
@@ -1376,7 +1377,7 @@ class _MusicLibraryTabView extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
       children: [
         // Liked Songs Banner Card
-        GestureDetector(
+        Pressable(
           onTap: () => showPlaylistDetailSheet(context, ref, favPlaylist),
           child: Container(
             padding: const EdgeInsets.all(20),

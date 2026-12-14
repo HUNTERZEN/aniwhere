@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../ui/widgets/pressable.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/router/app_router.dart';
 import '../../data/sources/source.dart';
@@ -208,7 +209,7 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 8),
-                    GestureDetector(
+                    Pressable(
                       onTap: () => setState(() => _isExpanded = !_isExpanded),
                       child: Text(
                         media!.description!,

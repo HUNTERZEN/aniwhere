@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../ui/widgets/pressable.dart';
 import '../../core/services/settings_storage.dart';
 import '../../core/widgets/glass_widgets.dart';
 import '../auth/auth_service.dart';
@@ -115,7 +116,7 @@ class _GlassCircleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Pressable(
       behavior: HitTestBehavior.opaque,
       onTap: () {
         HapticFeedback.selectionClick();
@@ -587,7 +588,7 @@ class _YouTubeScreenState extends ConsumerState<YouTubeScreen> {
                         ),
                         const Spacer(),
                         // Circular dark glass Search button (Screenshot 2)
-                        GestureDetector(
+                        Pressable(
                           onTap: () {
                             setState(() => _isSearching = true);
                             Future.microtask(() => _searchFocus.requestFocus());
@@ -610,7 +611,7 @@ class _YouTubeScreenState extends ConsumerState<YouTubeScreen> {
                         ),
                         const SizedBox(width: 10),
                         // Circular Google Account Avatar button (Screenshot 2)
-                        GestureDetector(
+                        Pressable(
                           onTap: _showAccountSheet,
                           child: Container(
                             width: 40,
@@ -675,7 +676,7 @@ class _YouTubeScreenState extends ConsumerState<YouTubeScreen> {
                 itemBuilder: (context, index) {
                   final cat = _categories[index];
                   final isSelected = cat == selectedCategory && !_isSearching;
-                  return GestureDetector(
+                  return Pressable(
                     onTap: () {
                       HapticFeedback.selectionClick();
                       ref.read(selectedYouTubeCategoryProvider.notifier).state = cat;
@@ -872,7 +873,7 @@ class _YouTubeFeedCard extends StatelessWidget {
       if (video.publishedTimeText.isNotEmpty) video.publishedTimeText,
     ];
 
-    return GestureDetector(
+    return Pressable(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
@@ -1054,9 +1055,12 @@ class _YouTubeDraggablePlayerOverlayState
   Duration _duration = const Duration(minutes: 3);
   Timer? _hideControlsTimer;
   Timer? _startupTimer;
+  Timer? _progressTimer;
+  bool _opening = false;
   StreamSubscription<String>? _errorSub;
   int _attempt = 0;
   int _loadGeneration = 0;
+  bool _triedAlternateTransport = false;
   bool _usingProxy = false;
   Duration? _requestedPosition;
   bool _awaitingPlayback = false;
@@ -1080,15 +1084,19 @@ class _YouTubeDraggablePlayerOverlayState
     if (!mounted || attempt != _attempt || _loadedVideo == null || _hasError) return;
     _startupTimer?.cancel();
     final selected = _selectedQuality;
-    if (_awaitingPlayback && !_usingProxy && selected != null && !selected.isMuxed) {
-      _openQualityStream(selected, resumeAt: _requestedPosition, manual: _manualQuality, useProxy: true);
+    _progressTimer?.cancel();
+    final resume = _awaitingPlayback ? _requestedPosition : _position;
+    _requestedPosition = resume;
+    if (selected != null && !selected.isMuxed && !_triedAlternateTransport) {
+      _openQualityStream(selected, resumeAt: resume, manual: _manualQuality,
+          useProxy: !_usingProxy);
       return;
     }
-    if (_awaitingPlayback && !_manualQuality) {
+    if (!_manualQuality) {
       final choices = _resolvedData?.qualities ?? const <YouTubeQualityStream>[];
       for (final next in [...choices.where((q) => q.isHls), ...choices.where((q) => q.isMuxed), ...choices]) {
         if (!_triedStreams.contains(next.videoUrl) && _triedStreams.length < 3) {
-          _openQualityStream(next, resumeAt: _position);
+          _openQualityStream(next, resumeAt: resume);
           return;
         }
       }
@@ -1139,11 +1147,28 @@ class _YouTubeDraggablePlayerOverlayState
   void dispose() {
     _hideControlsTimer?.cancel();
     _startupTimer?.cancel();
+    _progressTimer?.cancel();
     _setPipEligible(false);
     if (Platform.isAndroid) _pip.setMethodCallHandler(null);
     _disposePlayer();
     _expandController.dispose();
     super.dispose();
+  }
+
+  void _watchForStartup() {
+    _startupTimer?.cancel();
+    final attempt = _attempt;
+    _startupTimer = Timer(
+      Duration(seconds: _usingProxy ? 20 : 12),
+      () => _streamFailed(attempt),
+    );
+  }
+
+  void _watchForStall() {
+    _progressTimer?.cancel();
+    if (!_isPlaying || _awaitingPlayback || _hasError || _loadedVideo == null) return;
+    final attempt = _attempt;
+    _progressTimer = Timer(const Duration(seconds: 15), () => _streamFailed(attempt));
   }
 
   void _ensurePlayerInitialized() {
@@ -1152,15 +1177,20 @@ class _YouTubeDraggablePlayerOverlayState
     _videoController = VideoController(_videoPlayer!);
 
     _posSub = _videoPlayer!.stream.position.listen((pos) {
-      if (!mounted || _hasError || _isResolving) return;
+      if (!mounted || _opening || _hasError || _isResolving || _loadedVideo == null) return;
       if (pos > Duration.zero && pos != _position) {
         _awaitingPlayback = false;
         _startupTimer?.cancel();
+        _watchForStall();
       }
       setState(() => _position = pos);
     });
     _errorSub = _videoPlayer!.stream.error.listen((_) {
-      if (!_isResolving && _selectedQuality != null) _streamFailed(_attempt);
+      // mpv also reports failed reads ahead of the playhead. Keep playing
+      // buffered media and let the progress timer detect an actual stall.
+      if (_awaitingPlayback && !_opening && !_isResolving && _selectedQuality != null) {
+        _streamFailed(_attempt);
+      }
     });
     _durSub = _videoPlayer!.stream.duration.listen((dur) {
       if (mounted && dur.inSeconds > 0) setState(() => _duration = dur);
@@ -1168,6 +1198,14 @@ class _YouTubeDraggablePlayerOverlayState
     _playingSub = _videoPlayer!.stream.playing.listen((playing) {
       if (mounted) {
         setState(() => _isPlaying = playing);
+        if (_awaitingPlayback && !_opening && !_hasError && !_isResolving && _loadedVideo != null) {
+          if (playing) {
+            _watchForStartup();
+          } else {
+            _startupTimer?.cancel();
+          }
+        }
+        _watchForStall();
         _setPipEligible(playing && _loadedVideo != null && !_hasError);
       }
     });
@@ -1175,7 +1213,13 @@ class _YouTubeDraggablePlayerOverlayState
       if (mounted) setState(() => _isBuffering = buf);
     });
     _completedSub = _videoPlayer!.stream.completed.listen((done) {
-      if (done && mounted) {
+      if (done && mounted && !_opening && !_hasError && !_isResolving && _loadedVideo != null) {
+        _progressTimer?.cancel();
+        final duration = _videoPlayer!.state.duration;
+        if (duration - _position > const Duration(seconds: 5)) {
+          _streamFailed(_attempt);
+          return;
+        }
         if (_isLooping) {
           _videoPlayer?.seek(Duration.zero);
           _videoPlayer?.play();
@@ -1205,6 +1249,8 @@ class _YouTubeDraggablePlayerOverlayState
     final load = ++_attempt;
     _startupTimer?.cancel();
     _manualQuality = false;
+    _opening = false;
+    _progressTimer?.cancel();
     _triedStreams.clear();
     _awaitingPlayback = true;
     _loadedVideo = video;
@@ -1267,17 +1313,19 @@ class _YouTubeDraggablePlayerOverlayState
     YouTubeQualityStream stream, {
     Duration? resumeAt,
     bool manual = false,
-    bool useProxy = false,
+    bool? useProxy,
   }) async {
     if (_videoPlayer == null) return;
     _manualQuality = manual;
-    _usingProxy = useProxy;
+    _triedAlternateTransport = useProxy != null;
+    _usingProxy = useProxy ?? (!stream.isMuxed && stream.height >= 2160);
+    _opening = true;
+    _progressTimer?.cancel();
     _requestedPosition = resumeAt;
     final attempt = ++_attempt;
     _triedStreams.add(stream.videoUrl);
     _awaitingPlayback = true;
-    _startupTimer?.cancel();
-    _startupTimer = Timer(Duration(seconds: useProxy ? 16 : 8), () => _streamFailed(attempt));
+    _watchForStartup();
     try {
       setState(() {
         _selectedQuality = stream;
@@ -1290,7 +1338,7 @@ class _YouTubeDraggablePlayerOverlayState
       if (!stream.isMuxed) {
         var videoUrl = stream.videoUrl;
         var audioUrl = stream.audioUrl!;
-        if (useProxy) {
+        if (_usingProxy) {
           videoUrl = await YouTubeStreamProxy().getProxyUrl(
             remoteUrl: videoUrl, userAgent: stream.userAgent,
             totalLength: stream.contentLength, mimeType: stream.mimeType,
@@ -1317,6 +1365,7 @@ class _YouTubeDraggablePlayerOverlayState
       );
 
       if (!mounted || attempt != _attempt) return;
+      _opening = false;
       await _videoPlayer!.setRate(_playbackSpeed);
 
     } catch (_) {
@@ -1642,6 +1691,7 @@ class _YouTubeDraggablePlayerOverlayState
         _loadAndPlayVideo(next);
       } else if (next == null) {
         _attempt++;
+        _progressTimer?.cancel();
         _setPipEligible(false);
         _startupTimer?.cancel();
         _videoPlayer?.stop();
@@ -1776,7 +1826,7 @@ class _YouTubeDraggablePlayerOverlayState
         ? (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
         : 0.0;
 
-    return GestureDetector(
+    return Pressable(
       behavior: HitTestBehavior.opaque,
       onTap: _expandToFullPlayer,
       child: Stack(
@@ -1799,7 +1849,7 @@ class _YouTubeDraggablePlayerOverlayState
           Positioned(
             top: 6,
             right: 6,
-            child: GestureDetector(
+            child: Pressable(
               onTap: _closePlayer,
               child: Container(
                 width: 24,
@@ -1819,7 +1869,7 @@ class _YouTubeDraggablePlayerOverlayState
           Positioned(
             bottom: 8,
             right: 8,
-            child: GestureDetector(
+            child: Pressable(
               onTap: () => _videoPlayer?.playOrPause(),
               child: Container(
                 width: 28,
@@ -1985,7 +2035,10 @@ class _YouTubeDraggablePlayerOverlayState
                       if (_resolvedData?.qualities.isNotEmpty == true)
                         TextButton(onPressed: _showQualityPickerSheet, child: const Text('Quality')),
                       TextButton(onPressed: () => launchUrl(
-                        Uri.https('www.youtube.com', '/watch', {'v': video.videoId}),
+                        Uri.https('www.youtube.com', '/watch', {
+                          'v': video.videoId,
+                          't': '${(_requestedPosition ?? _position).inSeconds}s',
+                        }),
                         mode: LaunchMode.externalApplication,
                       ), child: const Text('Open YouTube')),
                     ],
@@ -2182,7 +2235,7 @@ class _YouTubeDraggablePlayerOverlayState
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 40),
       children: [
         // 1. Title & Metadata (Screenshot 1)
-        GestureDetector(
+        Pressable(
           onTap: () {
             showFrostedGlassSheet(
               context: context,
@@ -2297,7 +2350,7 @@ class _YouTubeDraggablePlayerOverlayState
                 ),
                 child: Row(
                   children: [
-                    GestureDetector(
+                    Pressable(
                       onTap: () {
                         HapticFeedback.selectionClick();
                         ref.read(likedYouTubeVideosProvider.notifier).toggle(video.videoId);
@@ -2372,7 +2425,7 @@ class _YouTubeDraggablePlayerOverlayState
         const SizedBox(height: 14),
 
         // 4. Comments Preview Card (interactive, opens full real comments sheet)
-        GestureDetector(
+        Pressable(
           onTap: () => _showCommentsSheet(context),
           child: Container(
             padding: const EdgeInsets.all(12),
@@ -2523,7 +2576,7 @@ class _YouTubeDraggablePlayerOverlayState
     required String label,
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
+    return Pressable(
       onTap: () {
         HapticFeedback.selectionClick();
         onTap();
@@ -2603,7 +2656,7 @@ class _MoreVideosHorizontalRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Pressable(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(

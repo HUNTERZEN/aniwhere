@@ -8,6 +8,7 @@ import 'package:aniwhere/data/sources/music_service.dart';
 import 'package:aniwhere/features/music/music_providers.dart';
 import 'package:aniwhere/features/music/music_screen.dart';
 import 'package:aniwhere/ui/widgets/glass_app_bar.dart';
+import 'package:aniwhere/ui/widgets/pressable.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:go_router/go_router.dart';
@@ -88,6 +89,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Section /music'), findsOneWidget);
     await mouse.removePointer();
+  });
+
+  testWidgets('custom controls release their press when scrolling wins', (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(MaterialApp(home: ListView(children: [
+      Pressable(onTap: () => taps++, child: const SizedBox(height: 180, child: Text('Album'))),
+      const SizedBox(height: 1200),
+    ])));
+    final scale = tester.widget<ScaleTransition>(find.descendant(
+      of: find.byType(Pressable), matching: find.byType(ScaleTransition),
+    )).scale;
+    final touch = await tester.startGesture(tester.getCenter(find.byType(Pressable)));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(scale.value, lessThan(1));
+    await touch.moveBy(const Offset(0, -70));
+    await touch.up();
+    await tester.pumpAndSettle();
+    expect(taps, 0);
+    expect(scale.value, 1);
   });
 
   testWidgets('Appearance controls save theme, glass and reduced motion', (tester) async {

@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../ui/widgets/pressable.dart';
 import '../../features/music/music_providers.dart';
 
 /// Shared backdrop for clipped sheets and playback controls.
@@ -39,6 +40,12 @@ Future<T?> showFrostedGlassSheet<T>({
   return showModalBottomSheet<T>(
     context: context,
     useRootNavigator: true,
+    sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+        ? AnimationStyle.noAnimation
+        : const AnimationStyle(
+            duration: Duration(milliseconds: 320),
+            reverseDuration: Duration(milliseconds: 220),
+          ),
     isScrollControlled: isScrollControlled,
     backgroundColor: Colors.transparent,
     barrierColor: Colors.black.withValues(alpha: 0.45),
@@ -111,7 +118,7 @@ Future<T?> showFrostedGlassSheet<T>({
                             trailingHeaderAction,
                             const SizedBox(width: 8),
                           ],
-                          GestureDetector(
+                          Pressable(
                             onTap: () => Navigator.pop(ctx),
                             child: Container(
                               width: 36,
