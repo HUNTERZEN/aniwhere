@@ -29,6 +29,8 @@ class HomeScreen extends ConsumerWidget {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final isBarVisible = ref.watch(isBottomBarVisibleProvider);
     final glassEnabled = ref.watch(liquidGlassProvider);
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 20.0;
+    final showChrome = isBarVisible && !keyboardOpen;
     final systemPip = ref.watch(youtubeSystemPipProvider);
     final activeYtVideo = ref.watch(activeYouTubeVideoProvider);
     final ytExpandProgress = ref.watch(ytExpandProgressProvider);
@@ -46,13 +48,14 @@ class HomeScreen extends ConsumerWidget {
     });
 
     final navBottomMargin = bottomPadding > 0 ? bottomPadding : 16.0;
-    final miniPlayerBottom = navBottomMargin + _navBarHeight + 16.0;
+    final miniPlayerBottom = bottomPadding + 10.0 + _navBarHeight + 6.0;
     final activeAccent = isDark ? const Color(0xFF0091FF) : const Color(0xFF0088FF);
     final idleInk = isDark
         ? Colors.white.withValues(alpha: 0.92)
         : Colors.black.withValues(alpha: 0.84);
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       extendBody: true,
       body: Stack(
         clipBehavior: Clip.none,
@@ -66,11 +69,11 @@ class HomeScreen extends ConsumerWidget {
               right: 0,
               bottom: miniPlayerBottom,
               child: AnimatedSlide(
-                duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 350),
+                duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 260),
                 curve: Curves.easeOutCubic,
-                offset: isBarVisible ? Offset.zero : const Offset(0, 1.8),
+                offset: showChrome ? Offset.zero : const Offset(0, 2.2),
                 child: IgnorePointer(
-                  ignoring: !isBarVisible,
+                  ignoring: !showChrome,
                   child: const MiniPlayer(),
                 ),
               ),
@@ -88,11 +91,11 @@ class HomeScreen extends ConsumerWidget {
               right: 0,
               bottom: -(navBottomMargin + _navBarHeight + 24.0) * ytExpandProgress,
               child: AnimatedSlide(
-                duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 380),
+                duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 280),
                 curve: Curves.easeOutCubic,
-                offset: isBarVisible ? Offset.zero : const Offset(0, 1.6),
+                offset: showChrome ? Offset.zero : const Offset(0, 1.8),
                 child: IgnorePointer(
-                  ignoring: !isBarVisible || ytExpandProgress > 0.4,
+                  ignoring: !showChrome || ytExpandProgress > 0.4,
                   child: SafeArea(
                     top: false,
                     child: glassEnabled

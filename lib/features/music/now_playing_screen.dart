@@ -2,6 +2,7 @@ import 'dart:math';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -20,22 +21,31 @@ Future<void> showNowPlayingScreen(BuildContext context) {
     PageRouteBuilder(
       opaque: false,
       barrierDismissible: false,
-      barrierColor: Colors.black.withValues(alpha: 0.45),
-      transitionDuration: reducedMotion ? Duration.zero : const Duration(milliseconds: 390),
-      reverseTransitionDuration: reducedMotion ? Duration.zero : const Duration(milliseconds: 290),
+      barrierColor: Colors.black.withValues(alpha: 0.48),
+      transitionDuration: reducedMotion ? Duration.zero : const Duration(milliseconds: 460),
+      reverseTransitionDuration: reducedMotion ? Duration.zero : const Duration(milliseconds: 360),
       pageBuilder: (_, _, _) => const NowPlayingScreen(),
       transitionsBuilder: (_, animation, _, child) {
+        if (reducedMotion) return child;
         final curved = CurvedAnimation(
           parent: animation,
-          curve: Curves.easeOutQuart,
-          reverseCurve: Curves.easeInCubic,
+          curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+          reverseCurve: const Cubic(0.32, 0.0, 0.67, 0.0),
         );
+        final cornerRadius = (1.0 - curved.value) * 32.0;
         return SlideTransition(
           position: Tween<Offset>(
             begin: const Offset(0, 1),
             end: Offset.zero,
           ).animate(curved),
-          child: child,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+            alignment: Alignment.bottomCenter,
+            child: ClipRRect(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(cornerRadius)),
+              child: child,
+            ),
+          ),
         );
       },
     ),
@@ -274,6 +284,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen>
                                         key: const ValueKey('lyrics'),
                                         track: track,
                                         position: state.position,
+                                        isPlaying: state.isPlaying,
                                       )
                                     : _ArtworkStage(
                                         key: const ValueKey('artwork'),
@@ -810,23 +821,137 @@ class _AlbumImage extends StatelessWidget {
 class _LyricsView extends ConsumerStatefulWidget {
   final MusicTrack track;
   final Duration position;
+  final bool isPlaying;
 
-  const _LyricsView({super.key, required this.track, required this.position});
+  const _LyricsView({
+    super.key,
+    required this.track,
+    required this.position,
+    required this.isPlaying,
+  });
 
   @override
   ConsumerState<_LyricsView> createState() => _LyricsViewState();
 }
 
-class _LyricsViewState extends ConsumerState<_LyricsView> {
+class _LyricsViewState extends ConsumerState<_LyricsView>
+    with SingleTickerProviderStateMixin {
   final ScrollController _scrollController = ScrollController();
+  final ValueNotifier<double> _lineProgressNotifier = ValueNotifier<double>(0.0);
+  late final Ticker _ticker;
+
   List<GlobalKey> _lineKeys = const [];
+  List<LyricLine> _cachedLyrics = const [];
   int _lastActiveIndex = -1;
   String _lastTrackId = '';
 
+  double _anchorPositionMs = 0.0;
+  Duration _lastTickerElapsed = Duration.zero;
+  double _scrollTargetOffset = 0.0;
+  SpringDescription? _scrollSpringDesc;
+  SpringSimulation? _scrollSpring;
+  double _scrollVelocity = 0.0;
+  bool _userDragging = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _anchorPositionMs = widget.position.inMilliseconds.toDouble();
+    _ticker = createTicker(_onTick)..start();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LyricsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.position != widget.position) {
+      final incomingMs = widget.position.inMilliseconds.toDouble();
+      // Smoothly re-anchor if drift > 120ms or seeking occurred
+      if ((incomingMs - _anchorPositionMs).abs() > 120.0) {
+        _anchorPositionMs = incomingMs;
+      }
+    }
+  }
+
   @override
   void dispose() {
+    _ticker.dispose();
+    _lineProgressNotifier.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  /// Ported from applemusic-like-lyrics (packages/core/src/lyric-player/base/spring.ts)
+  SpringDescription _getAmllSpringPolicy(int? intervalMs) {
+    const slowStiffness = 90.0;
+    const slowDamping = 15.0;
+    if (intervalMs == null) {
+      return const SpringDescription(mass: 1.0, stiffness: slowStiffness, damping: slowDamping);
+    }
+    const minInterval = 100.0;
+    const maxInterval = 800.0;
+    const minStiffness = 170.0;
+    const maxStiffness = 220.0;
+    const dampingMultiplier = 2.2;
+    const intervalExponent = 0.2;
+
+    final clamped = intervalMs.toDouble().clamp(minInterval, maxInterval);
+    var ratio = 1.0 - (clamped - minInterval) / (maxInterval - minInterval);
+    ratio = pow(ratio, intervalExponent).toDouble();
+    final stiffness = minStiffness + ratio * (maxStiffness - minStiffness);
+    final damping = sqrt(stiffness) * dampingMultiplier;
+    return SpringDescription(mass: 1.0, stiffness: stiffness, damping: damping);
+  }
+
+  void _onTick(Duration elapsed) {
+    final dt = (_lastTickerElapsed == Duration.zero)
+        ? 0.0
+        : (elapsed - _lastTickerElapsed).inMicroseconds / 1e6;
+    _lastTickerElapsed = elapsed;
+    if (dt <= 0 || dt > 0.1) return;
+
+    if (widget.isPlaying) {
+      _anchorPositionMs += dt * 1000.0;
+    }
+
+    if (_cachedLyrics.isNotEmpty) {
+      int activeLine = 0;
+      for (int i = 0; i < _cachedLyrics.length; i++) {
+        if (_anchorPositionMs >= _cachedLyrics[i].timestamp.inMilliseconds) {
+          activeLine = i;
+        }
+      }
+      final startMs = _cachedLyrics[activeLine].timestamp.inMilliseconds;
+      final endMs = (activeLine + 1 < _cachedLyrics.length)
+          ? _cachedLyrics[activeLine + 1].timestamp.inMilliseconds
+          : widget.track.duration.inMilliseconds;
+      final span = (endMs - startMs).clamp(400, 60000);
+      _lineProgressNotifier.value =
+          ((_anchorPositionMs - startMs) / span).clamp(0.0, 1.0);
+    }
+
+    // Drive smooth AMLL spring scroll
+    if (_scrollSpring != null && !_userDragging && _scrollController.hasClients) {
+      final t = (_scrollController.offset - _scrollTargetOffset).abs();
+      final nextPos = _scrollSpring!.x(dt);
+      _scrollVelocity = _scrollSpring!.dx(dt);
+      final clamped = nextPos.clamp(
+        _scrollController.position.minScrollExtent,
+        _scrollController.position.maxScrollExtent,
+      );
+      _scrollController.jumpTo(clamped);
+      if (_scrollSpring!.isDone(dt) || t < 0.4) {
+        _scrollSpring = null;
+        _scrollSpringDesc = null;
+        _scrollVelocity = 0.0;
+      } else if (_scrollSpringDesc != null) {
+        _scrollSpring = SpringSimulation(
+          _scrollSpringDesc!,
+          clamped,
+          _scrollTargetOffset,
+          _scrollVelocity,
+        );
+      }
+    }
   }
 
   void _ensureKeys(int count, String trackId) {
@@ -834,32 +959,49 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
       _lineKeys = List<GlobalKey>.generate(count, (_) => GlobalKey());
       _lastTrackId = trackId;
       _lastActiveIndex = -1;
+      _scrollSpring = null;
+      _scrollVelocity = 0.0;
     }
   }
 
-  void _scrollToActive(int index) {
-    if (index == _lastActiveIndex) return;
+  void _scrollToActive(int index, List<LyricLine> lyrics) {
+    if (index == _lastActiveIndex || _userDragging) return;
     if (index < 0 || index >= _lineKeys.length) return;
+    if (!_scrollController.hasClients) return;
     final ctx = _lineKeys[index].currentContext;
     if (ctx == null) return;
-    _lastActiveIndex = index;
 
-    Scrollable.ensureVisible(
-      ctx,
-      alignment: 0.25, // Upper-third focal point like Apple Music / Cider
-      duration: const Duration(milliseconds: 460),
-      curve: Curves.easeOutCubic,
+    final box = ctx.findRenderObject() as RenderBox?;
+    final scrollBox = _scrollController.position.context.storageContext.findRenderObject() as RenderBox?;
+    if (box == null || scrollBox == null || !box.hasSize || !scrollBox.hasSize) return;
+
+    _lastActiveIndex = index;
+    final itemOffsetInViewport = box.localToGlobal(Offset.zero, ancestor: scrollBox).dy;
+    final targetOffset = (_scrollController.offset + itemOffsetInViewport - scrollBox.size.height * 0.25)
+        .clamp(_scrollController.position.minScrollExtent, _scrollController.position.maxScrollExtent);
+
+    final intervalMs = (index > 0)
+        ? (lyrics[index].timestamp.inMilliseconds - lyrics[index - 1].timestamp.inMilliseconds)
+        : null;
+    final springDesc = _getAmllSpringPolicy(intervalMs);
+    _scrollTargetOffset = targetOffset;
+    _scrollSpringDesc = springDesc;
+    _scrollSpring = SpringSimulation(
+      springDesc,
+      _scrollController.offset,
+      targetOffset,
+      _scrollVelocity,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final lyricsAsync = ref.watch(lyricsProvider(widget.track));
-    final lyricsBlur = ref.watch(lyricsBlurProvider);
     final syncedEnabled = ref.watch(syncedLyricsProvider);
 
     return lyricsAsync.when(
       data: (lyrics) {
+        _cachedLyrics = lyrics;
         if (lyrics.isEmpty) {
           return Center(
             child: Column(
@@ -893,20 +1035,9 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
           }
         }
 
-        // Compute intra-line progress (0.0 -> 1.0) for smooth word-by-word highlight
-        double lineProgress = 1.0;
-        if (syncedEnabled && activeLine < lyrics.length) {
-          final startMs = lyrics[activeLine].timestamp.inMilliseconds;
-          final endMs = (activeLine + 1 < lyrics.length)
-              ? lyrics[activeLine + 1].timestamp.inMilliseconds
-              : widget.track.duration.inMilliseconds;
-          final span = (endMs - startMs).clamp(400, 60000);
-          lineProgress = ((widget.position.inMilliseconds - startMs) / span).clamp(0.0, 1.0);
-        }
-
         if (syncedEnabled) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _scrollToActive(activeLine);
+            if (mounted) _scrollToActive(activeLine, lyrics);
           });
         }
 
@@ -925,67 +1056,74 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
             ).createShader(bounds);
           },
           blendMode: BlendMode.dstIn,
-          child: SingleChildScrollView(
-            controller: _scrollController,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(26, 28, 26, 180),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: List.generate(lyrics.length, (index) {
-                final isActive = syncedEnabled ? index == activeLine : true;
-                final isPast = syncedEnabled && index < activeLine;
-                final distance = (index - activeLine).abs();
-                final line = lyrics[index];
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              if (n is ScrollStartNotification && n.dragDetails != null) {
+                _userDragging = true;
+                _scrollSpring = null;
+              } else if (n is ScrollEndNotification) {
+                _userDragging = false;
+              }
+              return false;
+            },
+            child: SingleChildScrollView(
+              controller: _scrollController,
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(26, 28, 26, 180),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: List.generate(lyrics.length, (index) {
+                  final isActive = syncedEnabled ? index == activeLine : true;
+                  final isPast = syncedEnabled && index < activeLine;
+                  final distance = (index - activeLine).abs();
+                  final line = lyrics[index];
 
-                Widget lineContent;
-                if (isActive && syncedEnabled) {
-                  lineContent = _WordSyncedLyricText(
-                    text: line.text,
-                    progress: lineProgress,
-                  );
-                } else {
-                  final alpha = !syncedEnabled
-                      ? 0.88
-                      : (isPast ? 0.24 : (distance == 1 ? 0.42 : 0.30));
-                  lineContent = Text(
-                    line.text,
-                    style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white.withValues(alpha: alpha),
-                      height: 1.32,
-                      letterSpacing: -0.5,
+                  final Widget lineContent;
+                  if (isActive && syncedEnabled) {
+                    lineContent = ValueListenableBuilder<double>(
+                      valueListenable: _lineProgressNotifier,
+                      builder: (_, progress, _) => _WordSyncedLyricText(
+                        text: line.text,
+                        progress: progress,
+                      ),
+                    );
+                  } else {
+                    final alpha = !syncedEnabled
+                        ? 0.88
+                        : (isPast ? 0.22 : (distance == 1 ? 0.44 : 0.26));
+                    lineContent = Text(
+                      line.text,
+                      style: TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white.withValues(alpha: alpha),
+                        height: 1.32,
+                        letterSpacing: -0.5,
+                      ),
+                    );
+                  }
+
+                  return Pressable(
+                    key: _lineKeys[index],
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      _anchorPositionMs = line.timestamp.inMilliseconds.toDouble();
+                      ref.read(musicPlayerProvider.notifier).seekTo(line.timestamp);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      child: AnimatedScale(
+                        duration: const Duration(milliseconds: 340),
+                        curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+                        alignment: Alignment.centerLeft,
+                        scale: isActive ? 1.0 : 0.94,
+                        child: lineContent,
+                      ),
                     ),
                   );
-                }
-
-                if (lyricsBlur && syncedEnabled && !isActive) {
-                  final sigma = (0.7 + distance * 0.35).clamp(0.7, 2.2);
-                  lineContent = ImageFiltered(
-                    imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                    child: lineContent,
-                  );
-                }
-
-                return Pressable(
-                  key: _lineKeys[index],
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    ref.read(musicPlayerProvider.notifier).seekTo(line.timestamp);
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                    child: AnimatedScale(
-                      duration: const Duration(milliseconds: 320),
-                      curve: Curves.easeOutCubic,
-                      alignment: Alignment.centerLeft,
-                      scale: isActive ? 1.0 : 0.95,
-                      child: lineContent,
-                    ),
-                  ),
-                );
-              }),
+                }),
+              ),
             ),
           ),
         );

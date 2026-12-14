@@ -1,9 +1,9 @@
 import '../../ui/widgets/pressable.dart';
-import '../../core/widgets/glass_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../../core/theme/app_colors.dart';
 import 'music_action_sheets.dart';
@@ -30,96 +30,12 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
     if (track == null) return const SizedBox.shrink();
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final glassEnabled = ref.watch(liquidGlassProvider);
 
     final contentColor = isDark ? Colors.white : Colors.black;
     final subColor = isDark ? Colors.white70 : Colors.black54;
 
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        showNowPlayingScreen(context);
-      },
-      onVerticalDragEnd: (details) {
-        if ((details.primaryVelocity ?? 0) < -180) {
-          HapticFeedback.lightImpact();
-          showNowPlayingScreen(context);
-        }
-      },
-      onHorizontalDragStart: (_) {
-        setState(() {
-          _isDragging = true;
-          _dragOffset = 0.0;
-        });
-      },
-      onHorizontalDragUpdate: (details) {
-        setState(() {
-          _dragOffset += details.primaryDelta ?? 0;
-        });
-      },
-      onHorizontalDragEnd: (details) {
-        setState(() => _isDragging = false);
-        if (details.primaryVelocity != null) {
-          if (details.primaryVelocity! < -200 || _dragOffset < -60) {
-            HapticFeedback.selectionClick();
-            ref.read(musicPlayerProvider.notifier).next();
-          } else if (details.primaryVelocity! > 200 || _dragOffset > 60) {
-            HapticFeedback.selectionClick();
-            ref.read(musicPlayerProvider.notifier).previous();
-          }
-        }
-        // Spring back
-        setState(() => _dragOffset = 0.0);
-      },
-      onHorizontalDragCancel: () {
-        setState(() {
-          _isDragging = false;
-          _dragOffset = 0.0;
-        });
-      },
-      child: AnimatedContainer(
-        duration: _isDragging || MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 320),
-        curve: Curves.easeOutBack,
-        margin: const EdgeInsets.symmetric(horizontal: 16),
-        height: 58,
-        transform: Matrix4.translationValues(_dragOffset * 0.5, 0, 0),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(29),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.10),
-              blurRadius: 20,
-              blurStyle: BlurStyle.outer,
-            ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(29),
-          child: GlassBackdrop(
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: isDark
-                      ? [
-                          Colors.white.withValues(alpha: 0.10),
-                          Colors.white.withValues(alpha: 0.03),
-                          Colors.black.withValues(alpha: 0.18),
-                        ]
-                      : [
-                          Colors.white.withValues(alpha: 0.72),
-                          Colors.white.withValues(alpha: 0.42),
-                        ],
-                ),
-                borderRadius: BorderRadius.circular(29),
-                border: Border.all(
-                  color: isDark
-                      ? Colors.white.withValues(alpha: 0.12)
-                      : Colors.black.withValues(alpha: 0.08),
-                  width: 0.8,
-                ),
-              ),
-              child: Stack(
+    final innerContent = Stack(
                 children: [
                   // Main content
                   Padding(
@@ -301,12 +217,98 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
               ),
             ),
           ],
+        );
+
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.lightImpact();
+        showNowPlayingScreen(context);
+      },
+      onVerticalDragEnd: (details) {
+        if ((details.primaryVelocity ?? 0) < -180) {
+          HapticFeedback.lightImpact();
+          showNowPlayingScreen(context);
+        }
+      },
+      onHorizontalDragStart: (_) {
+        setState(() {
+          _isDragging = true;
+          _dragOffset = 0.0;
+        });
+      },
+      onHorizontalDragUpdate: (details) {
+        setState(() {
+          _dragOffset += details.primaryDelta ?? 0;
+        });
+      },
+      onHorizontalDragEnd: (details) {
+        setState(() => _isDragging = false);
+        if (details.primaryVelocity != null) {
+          if (details.primaryVelocity! < -200 || _dragOffset < -60) {
+            HapticFeedback.selectionClick();
+            ref.read(musicPlayerProvider.notifier).next();
+          } else if (details.primaryVelocity! > 200 || _dragOffset > 60) {
+            HapticFeedback.selectionClick();
+            ref.read(musicPlayerProvider.notifier).previous();
+          }
+        }
+        setState(() => _dragOffset = 0.0);
+      },
+      onHorizontalDragCancel: () {
+        setState(() {
+          _isDragging = false;
+          _dragOffset = 0.0;
+        });
+      },
+      child: AnimatedContainer(
+        duration: _isDragging || MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 320),
+        curve: Curves.easeOutBack,
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        height: 58,
+        transform: Matrix4.translationValues(_dragOffset * 0.5, 0, 0),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(29),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.10),
+              blurRadius: 20,
+              blurStyle: BlurStyle.outer,
+            ),
+          ],
         ),
+        child: glassEnabled
+            ? GlassContainer(
+                useOwnLayer: true,
+                quality: GlassQuality.premium,
+                shape: const LiquidRoundedSuperellipse(borderRadius: 29),
+                settings: (isDark
+                        ? LiquidGlassSettings.ios27Dark
+                        : LiquidGlassSettings.ios27Light)
+                    .copyWith(
+                  glassColor: isDark
+                      ? const Color(0x10FFFFFF)
+                      : const Color(0x45F8F8F8),
+                  frostOpacity: isDark ? 0.38 : 0.28,
+                ),
+                child: innerContent,
+              )
+            : Container(
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF1C1C1E) : Colors.white,
+                  borderRadius: BorderRadius.circular(29),
+                  border: Border.all(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.12)
+                        : Colors.black.withValues(alpha: 0.08),
+                    width: 1.0,
+                  ),
+                ),
+                child: innerContent,
+              ),
       ),
-    ),
-  ),
-),
-);
+    );
   }
 
   Widget _artPlaceholder(bool isDark) {
