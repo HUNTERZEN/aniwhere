@@ -149,6 +149,31 @@ class YouTubeQualityStream {
   String get formatSummary => '${height}p · $codec · itag $itag';
 }
 
+/// Model representing an available audio language track on a YouTube video.
+class YouTubeAudioTrack {
+  final String id;
+  final String displayName;
+  final bool isOriginal;
+  final bool isDefault;
+  final String audioUrl;
+  final int audioLength;
+  final String mimeType;
+  final int bitrate;
+  final String userAgent;
+
+  const YouTubeAudioTrack({
+    required this.id,
+    required this.displayName,
+    required this.isOriginal,
+    required this.isDefault,
+    required this.audioUrl,
+    this.audioLength = 0,
+    this.mimeType = 'audio/mp4',
+    this.bitrate = 0,
+    this.userAgent = '',
+  });
+}
+
 /// Complete resolved playback data for an ad-free YouTube video.
 class YouTubeResolvedVideo {
   final String videoId;
@@ -157,6 +182,7 @@ class YouTubeResolvedVideo {
   final String viewCountText;
   final String description;
   final List<YouTubeQualityStream> qualities;
+  final List<YouTubeAudioTrack> audioTracks;
   final String? bestAudioUrl;
   final String audioUserAgent;
   final List<YouTubeVideoItem> relatedVideos;
@@ -168,6 +194,7 @@ class YouTubeResolvedVideo {
     required this.viewCountText,
     required this.description,
     required this.qualities,
+    this.audioTracks = const [],
     this.bestAudioUrl,
     this.audioUserAgent =
         'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
@@ -175,19 +202,173 @@ class YouTubeResolvedVideo {
   });
 }
 
+/// MorpheApp YouTube Spoof Video Streams clients (`ClientType.java`).
+enum YouTubeSpoofClient {
+  androidStudio,
+  androidVr,
+  androidVrDowngraded,
+  tv,
+  tvSimply,
+  visionOs,
+}
+
+extension YouTubeSpoofClientSpec on YouTubeSpoofClient {
+  String get label {
+    switch (this) {
+      case YouTubeSpoofClient.androidStudio:
+        return 'Android Studio';
+      case YouTubeSpoofClient.androidVr:
+        return 'Android VR';
+      case YouTubeSpoofClient.androidVrDowngraded:
+        return 'Android VR Downgraded';
+      case YouTubeSpoofClient.tv:
+        return 'TV';
+      case YouTubeSpoofClient.tvSimply:
+        return 'TV Simply';
+      case YouTubeSpoofClient.visionOs:
+        return 'visionOS';
+    }
+  }
+
+  String get clientId {
+    switch (this) {
+      case YouTubeSpoofClient.androidStudio:
+        return '14';
+      case YouTubeSpoofClient.androidVr:
+      case YouTubeSpoofClient.androidVrDowngraded:
+        return '28';
+      case YouTubeSpoofClient.tv:
+        return '7';
+      case YouTubeSpoofClient.tvSimply:
+        return '75';
+      case YouTubeSpoofClient.visionOs:
+        return '101';
+    }
+  }
+
+  String get clientName {
+    switch (this) {
+      case YouTubeSpoofClient.androidStudio:
+        return 'ANDROID_CREATOR';
+      case YouTubeSpoofClient.androidVr:
+      case YouTubeSpoofClient.androidVrDowngraded:
+        return 'ANDROID_VR';
+      case YouTubeSpoofClient.tv:
+        return 'TVHTML5';
+      case YouTubeSpoofClient.tvSimply:
+        return 'TVHTML5_SIMPLY';
+      case YouTubeSpoofClient.visionOs:
+        return 'VISIONOS';
+    }
+  }
+
+  String get clientVersion {
+    switch (this) {
+      case YouTubeSpoofClient.androidStudio:
+        return '26.10.000';
+      case YouTubeSpoofClient.androidVr:
+        return '1.73.21';
+      case YouTubeSpoofClient.androidVrDowngraded:
+        return '1.64.34';
+      case YouTubeSpoofClient.tv:
+        return '7.20261007.13.00';
+      case YouTubeSpoofClient.tvSimply:
+        return '1.1';
+      case YouTubeSpoofClient.visionOs:
+        return '1.02';
+    }
+  }
+
+  String get userAgent {
+    switch (this) {
+      case YouTubeSpoofClient.androidStudio:
+        return 'com.google.android.apps.youtube.creator/26.10.000 (Linux; U; Android 16; Pixel 10 Pro XL Build/BD3A.251005.003.W3) gzip';
+      case YouTubeSpoofClient.androidVr:
+        return 'com.google.android.apps.youtube.vr.pico/1.73.21 (Linux; U; Android 10; A8110 Build/5.13.7) gzip';
+      case YouTubeSpoofClient.androidVrDowngraded:
+        return 'com.google.android.apps.youtube.vr.pico/1.64.34 (Linux; U; Android 10; A8110 Build/5.13.7) gzip';
+      case YouTubeSpoofClient.tv:
+      case YouTubeSpoofClient.tvSimply:
+        return 'Mozilla/5.0 (PS4; Leanback Shell) Gecko/20100101 Firefox/65.0 LeanbackShell/01.00.01.75 Sony PS4/ (PS4, , no, CH)';
+      case YouTubeSpoofClient.visionOs:
+        return 'com.google.visionosyoutube/1.02 (RealityDevice14,1; U; CPU visionOS 26_6_1 like Mac OS X; en_US) gzip';
+    }
+  }
+
+  Map<String, dynamic> get contextClient {
+    switch (this) {
+      case YouTubeSpoofClient.androidStudio:
+        return {
+          'clientName': clientName,
+          'clientVersion': clientVersion,
+          'deviceMake': 'Google',
+          'deviceModel': 'Pixel 10 Pro XL',
+          'osName': 'Android',
+          'osVersion': '16',
+          'androidSdkVersion': 36,
+          'hl': 'en',
+          'gl': 'US',
+        };
+      case YouTubeSpoofClient.androidVr:
+      case YouTubeSpoofClient.androidVrDowngraded:
+        return {
+          'clientName': clientName,
+          'clientVersion': clientVersion,
+          'deviceMake': 'Pico',
+          'deviceModel': 'A8110',
+          'osName': 'Android',
+          'osVersion': '10',
+          'androidSdkVersion': 29,
+          'hl': 'en',
+          'gl': 'US',
+        };
+      case YouTubeSpoofClient.tv:
+      case YouTubeSpoofClient.tvSimply:
+        return {
+          'clientName': clientName,
+          'clientVersion': clientVersion,
+          'deviceMake': 'Sony',
+          'deviceModel': 'PS4',
+          'osName': 'PlayStation 4',
+          'osVersion': '',
+          'platform': 'GAME_CONSOLE',
+          'hl': 'en',
+          'gl': 'US',
+        };
+      case YouTubeSpoofClient.visionOs:
+        return {
+          'clientName': clientName,
+          'clientVersion': clientVersion,
+          'deviceMake': 'Apple',
+          'deviceModel': 'RealityDevice14,1',
+          'osName': 'visionOS',
+          'osVersion': '26.6.1',
+          'hl': 'en',
+          'gl': 'US',
+        };
+    }
+  }
+
+  static YouTubeSpoofClient fromStorage(String? value) {
+    return YouTubeSpoofClient.values.firstWhere(
+      (c) => c.name == value,
+      orElse: () => YouTubeSpoofClient.visionOs,
+    );
+  }
+}
+
 /// Ad-Free YouTube service synced with the user's Google account (`ytm_cookie`)
-/// and resolving direct streams up to 4K (`2160p`) via `ANDROID_VR` & `IOS` InnerTube.
+/// and resolving direct streams up to 4K (`2160p`) via Morphe spoof clients.
 class YouTubeService {
   static final YouTubeService _instance = YouTubeService._();
   factory YouTubeService() => _instance;
   YouTubeService._();
 
   static const String _ytOrigin = 'https://www.youtube.com';
+  static const String _ytApiOrigin = 'https://youtubei.googleapis.com';
   static const String _mYtOrigin = 'https://m.youtube.com';
-  static const String _vrUserAgent =
-      'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
   static const String _iosUserAgent =
-      'com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)';
+      'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
   static const String _androidTestUserAgent =
       'com.google.android.youtube/1.9 (Linux; U; Android 12; US) gzip';
   static const String _webUserAgent =
@@ -198,6 +379,7 @@ class YouTubeService {
       '(KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36';
 
   String _cachedMergedCookie = '';
+  final Map<String, String> _visitorIds = {};
 
   final Dio _dio = Dio(
     BaseOptions(
@@ -1008,10 +1190,231 @@ class YouTubeService {
   /// Fast stream resolution for immediate playback on first tap!
   /// Queries `ANDROID_VR` (`Oculus Quest 3`) + `IOS` (`iPhone16,2`) in parallel so every video
   /// (including brand-new uploads, 1080p, 1440p 2K, and 2160p 4K) resolves on the first attempt!
+  static YouTubeSpoofClient get selectedSpoofClient =>
+      YouTubeSpoofClientSpec.fromStorage(SettingsStorage.getString('youtube_spoof_client_v2'));
+
+  static Future<void> setSelectedSpoofClient(YouTubeSpoofClient client) async {
+    await SettingsStorage.setString('youtube_spoof_client_v2', client.name);
+  }
+
+  /// Fetches and caches a dedicated anonymous `visitorData` per spoof client,
+  /// matching Morphe's `VisitorIdRequester.java` so bot scores do not cross-contaminate
+  /// and signed-in web cookies never poison native stream tokens.
+  Future<String?> _getOrFetchVisitorId(
+    String cacheKey, {
+    required String clientId,
+    required String clientName,
+    required String clientVersion,
+    required String userAgent,
+    String? platform,
+    bool useGuide = false,
+  }) async {
+    final existing = _visitorIds[cacheKey];
+    if (existing != null && existing.isNotEmpty) return existing;
+    try {
+      final endpoint = useGuide ? 'guide' : 'visitor_id';
+      final res = await _dio.post(
+        '$_ytApiOrigin/youtubei/v1/$endpoint?prettyPrint=false&fields=responseContext.visitorData',
+        options: Options(
+          headers: {
+            'User-Agent': userAgent,
+            'Content-Type': 'application/json',
+            'Accept-Language': 'en-GB, en;q=0.9',
+            'X-YouTube-Client-Name': clientId,
+            'X-YouTube-Client-Version': clientVersion,
+          },
+        ),
+        data: {
+          'context': {
+            'client': {
+              'clientName': clientName,
+              'clientVersion': clientVersion,
+              if (platform != null && platform.isNotEmpty) 'platform': platform,
+              'hl': 'en-GB',
+              'gl': 'GB',
+              'utcOffsetMinutes': 0,
+            },
+            'request': {'useSsl': true},
+            'user': {'lockedSafetyMode': false},
+          },
+        },
+      );
+      final dynamic data = res.data is String ? jsonDecode(res.data as String) : res.data;
+      if (data is Map) {
+        final ctx = data['responseContext'];
+        final visitorData = ctx is Map ? ctx['visitorData']?.toString() : null;
+        if (visitorData != null && visitorData.isNotEmpty) {
+          _visitorIds[cacheKey] = visitorData;
+          return visitorData;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Detects YouTube's 1-minute attestation A/B test (`pcm2=yes` on stream URLs).
+  /// Per Morphe's `StreamingDataRequest.java`, streams with `pcm2=yes` stop playing
+  /// after ~1 minute when device attestation is absent; rotating `visitorData` avoids it.
+  static bool _hasAttestationChallenge(dynamic rawData) {
+    final dynamic data = rawData is String ? jsonDecode(rawData) : rawData;
+    if (data is! Map) return false;
+    final streamingData = data['streamingData'];
+    if (streamingData is! Map) return false;
+    for (final listKey in const ['adaptiveFormats', 'formats']) {
+      final list = streamingData[listKey];
+      if (list is! List) continue;
+      for (final f in list) {
+        if (f is! Map) continue;
+        final url = f['url']?.toString() ?? '';
+        if (url.isEmpty) continue;
+        if (Uri.tryParse(url)?.queryParameters['pcm2'] == 'yes') {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static String _cleanStreamUrl(String url) {
+    if (!url.contains('ump=1')) return url;
+    return url.replaceAll('&ump=1', '').replaceAll('?ump=1&', '?');
+  }
+
+  /// Verifies that the returned stream URL does NOT suffer from YouTube's 60-second
+  /// HTTP 403 cutoff by probing a tiny 1 KiB byte range at the 50% mark of the file.
+  Future<bool> _verifyMidStreamPlayable(dynamic data, String userAgent) async {
+    if (data is! Map) return false;
+    final streamingData = data['streamingData'];
+    if (streamingData is! Map) return false;
+    String? sampleUrl;
+    var sampleLen = 0;
+    for (final key in const ['adaptiveFormats', 'formats']) {
+      final list = streamingData[key];
+      if (list is! List) continue;
+      for (final f in list) {
+        if (f is! Map) continue;
+        final u = f['url']?.toString() ?? '';
+        final clen = int.tryParse(f['contentLength']?.toString() ?? '0') ?? 0;
+        if (u.isNotEmpty && clen > 131072) {
+          sampleUrl = _cleanStreamUrl(u);
+          sampleLen = clen;
+          break;
+        }
+      }
+      if (sampleUrl != null) break;
+    }
+    if (sampleUrl == null) {
+      final hls = streamingData['hlsManifestUrl']?.toString() ?? '';
+      return hls.isNotEmpty;
+    }
+    final mid = sampleLen ~/ 2;
+    try {
+      final res = await _dio.get<ResponseBody>(
+        sampleUrl,
+        options: Options(
+          responseType: ResponseType.stream,
+          validateStatus: (_) => true,
+          sendTimeout: const Duration(seconds: 4),
+          receiveTimeout: const Duration(seconds: 4),
+          headers: {
+            'User-Agent': userAgent,
+            'Range': 'bytes=$mid-${mid + 1023}',
+          },
+        ),
+      );
+      final code = res.statusCode ?? 0;
+      await res.data?.stream.listen(null).cancel();
+      return code == 206 || code == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<dynamic> _requestSpoofPlayer({
+    required String cacheKey,
+    required String videoId,
+    required String clientId,
+    required String clientName,
+    required String clientVersion,
+    required String userAgent,
+    required Map<String, dynamic> clientContext,
+    bool useGuideForVisitor = false,
+    bool verifyMidStream = true,
+  }) async {
+    final maxAttempts = clientName == 'VISIONOS' ? 3 : 1;
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      final visitorId = await _getOrFetchVisitorId(
+        cacheKey,
+        clientId: clientId,
+        clientName: clientName,
+        clientVersion: clientVersion,
+        userAgent: userAgent,
+        platform: clientContext['platform']?.toString(),
+        useGuide: useGuideForVisitor,
+      );
+      final headers = <String, String>{
+        'User-Agent': userAgent,
+        'Content-Type': 'application/json',
+        'X-YouTube-Client-Name': clientId,
+        'X-YouTube-Client-Version': clientVersion,
+        'X-GOOG-API-FORMAT-VERSION': '2',
+        if (visitorId != null && visitorId.isNotEmpty)
+          'X-Goog-Visitor-Id': visitorId,
+      };
+      final mergedClient = <String, dynamic>{
+        ...clientContext,
+        if (visitorId != null && visitorId.isNotEmpty) 'visitorData': visitorId,
+      };
+      final res = await _dio.post(
+        '$_ytApiOrigin/youtubei/v1/player?prettyPrint=false',
+        options: Options(headers: headers),
+        data: {
+          'videoId': videoId,
+          'contentCheckOk': true,
+          'racyCheckOk': true,
+          'context': {'client': mergedClient},
+        },
+      );
+      final dynamic data = res.data is String ? jsonDecode(res.data as String) : res.data;
+      if (data is Map) {
+        final ctx = data['responseContext'];
+        final updatedVisitor = ctx is Map ? ctx['visitorData']?.toString() : null;
+        if (updatedVisitor != null && updatedVisitor.isNotEmpty) {
+          _visitorIds[cacheKey] = updatedVisitor;
+        }
+        final status = data['playabilityStatus']?['status']?.toString();
+        if (status != 'OK') {
+          if (clientName == 'VISIONOS' && status == 'LOGIN_REQUIRED') {
+            _visitorIds.remove(cacheKey);
+            continue;
+          }
+          return null;
+        }
+        if (_hasAttestationChallenge(data)) {
+          _visitorIds.remove(cacheKey);
+          continue;
+        }
+        if (verifyMidStream) {
+          final ok = await _verifyMidStreamPlayable(data, userAgent);
+          if (!ok) {
+            if (clientName == 'VISIONOS') {
+              _visitorIds.remove(cacheKey);
+              continue;
+            }
+            return null;
+          }
+        }
+        return data;
+      }
+    }
+    return null;
+  }
+
   Future<YouTubeResolvedVideo> resolveVideo(YouTubeVideoItem video, {void Function(YouTubeResolvedVideo)? onAvailable}) async {
     final qualities = <YouTubeQualityStream>[];
+    final audioTracks = <YouTubeAudioTrack>[];
     String? bestAudioUrl;
-    String audioUa = _vrUserAgent;
+    String audioUa = YouTubeSpoofClient.visionOs.userAgent;
     String resolvedTitle = video.title;
     String resolvedChannel = video.channelName;
     String resolvedViews = video.viewCountText;
@@ -1031,6 +1434,7 @@ class YouTubeService {
       viewCountText: resolvedViews,
       description: resolvedDesc,
       qualities: List.unmodifiable(qualities),
+      audioTracks: List.unmodifiable(audioTracks),
       bestAudioUrl: bestAudioUrl,
       audioUserAgent: audioUa,
       relatedVideos: const [],
@@ -1040,229 +1444,204 @@ class YouTubeService {
       if (qualities.isNotEmpty) onAvailable?.call(snapshot());
     }
 
-    // Run ANDROID_VR, IOS, and ANDROID (format 18) in parallel for 100% reliable 4K/2K/1080p + sound
+    // Run selected Morphe client + Morphe's default VISIONOS 1.02 (+ VISIONOS 1.06 AV1)
+    // with 50%-mark Range 206 verification so 60-second-cutoff streams are rejected upfront!
+    final preferred = selectedSpoofClient;
+    final morpheClients = <YouTubeSpoofClient>[
+      preferred,
+      if (preferred != YouTubeSpoofClient.visionOs) YouTubeSpoofClient.visionOs,
+    ];
+
+    const visionOs106Ua =
+        'com.google.visionosyoutube/1.06 (RealityDevice17,1; U; CPU visionOS 27_2 like Mac OS X; en_US) gzip';
+
     await Future.wait([
-      // 1. ANDROID_VR (with account cookies if signed in)
+      for (final client in morpheClients)
+        () async {
+          try {
+            final data = await _requestSpoofPlayer(
+              cacheKey: client.name,
+              videoId: video.videoId,
+              clientId: client.clientId,
+              clientName: client.clientName,
+              clientVersion: client.clientVersion,
+              userAgent: client.userAgent,
+              clientContext: client.contextClient,
+              useGuideForVisitor: client == YouTubeSpoofClient.tv ||
+                  client == YouTubeSpoofClient.tvSimply,
+              verifyMidStream: true,
+            );
+            if (data == null) return;
+            _parsePlayerResponse(
+              data,
+              userAgent: client.userAgent,
+              qualities: qualities,
+              audioTracks: audioTracks,
+              preferOverwrite: client == preferred,
+              onMetadata: absorbMeta,
+              onBestAudio: (url) {
+                if (url.isNotEmpty && (bestAudioUrl == null || client == preferred)) {
+                  bestAudioUrl = url;
+                  audioUa = client.userAgent;
+                }
+              },
+            );
+          } catch (_) {}
+        }().whenComplete(publish),
+
+      // Supplement with VISIONOS 1.06 (RealityDevice17,1) for additional AV1 4K formats & HLS backup
       () async {
         try {
-          final vrHeaders = <String, String>{
-            'User-Agent': _vrUserAgent,
-            'Content-Type': 'application/json',
-            'X-YouTube-Client-Name': '28',
-            'X-YouTube-Client-Version': '1.60.19',
-          };
-          final cookie = _savedCookie;
-          if (cookie.isNotEmpty) {
-            vrHeaders['Cookie'] = cookie;
-            final sapisid = _extractSapisid(cookie);
-            if (sapisid != null && sapisid.isNotEmpty) {
-              final ts = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-              final hash = sha1.convert(utf8.encode('$ts $sapisid $_ytOrigin')).toString();
-              vrHeaders['Authorization'] = 'SAPISIDHASH ${ts}_$hash';
-            }
-          }
-
-          final res = await _dio.post(
-            '$_ytOrigin/youtubei/v1/player?prettyPrint=false',
-            options: Options(headers: vrHeaders),
-            data: {
-              'videoId': video.videoId,
-              'contentCheckOk': true,
-              'racyCheckOk': true,
-              'context': {
-                'client': {
-                  'clientName': 'ANDROID_VR',
-                  'clientVersion': '1.60.19',
-                  'deviceMake': 'Oculus',
-                  'deviceModel': 'Quest 3',
-                  'osName': 'Android',
-                  'osVersion': '12L',
-                  'androidSdkVersion': 32,
-                  'hl': 'en',
-                  'gl': 'US',
-                },
-              },
+          final data = await _requestSpoofPlayer(
+            cacheKey: 'visionos_1_06_av1',
+            videoId: video.videoId,
+            clientId: '101',
+            clientName: 'VISIONOS',
+            clientVersion: '1.06',
+            userAgent: visionOs106Ua,
+            clientContext: const {
+              'clientName': 'VISIONOS',
+              'clientVersion': '1.06',
+              'deviceMake': 'Apple',
+              'deviceModel': 'RealityDevice17,1',
+              'osName': 'visionOS',
+              'osVersion': '27.2',
+              'hl': 'en',
+              'gl': 'US',
             },
+            verifyMidStream: true,
           );
+          if (data == null) return;
           _parsePlayerResponse(
-            res.data,
-            userAgent: _vrUserAgent,
+            data,
+            userAgent: visionOs106Ua,
             qualities: qualities,
+            audioTracks: audioTracks,
             onMetadata: absorbMeta,
             onBestAudio: (url) {
-              if (url.isNotEmpty) {
+              if (bestAudioUrl == null && url.isNotEmpty) {
                 bestAudioUrl = url;
-                audioUa = _vrUserAgent;
+                audioUa = visionOs106Ua;
               }
             },
           );
         } catch (_) {}
       }().whenComplete(publish),
+    ]);
 
-      // 2. IOS Client (provides direct unthrottled 2160p 4K, 1440p 2K, 1080p, 720p adaptive streams)
-      () async {
-        try {
-          final res = await _dio.post(
-            '$_ytOrigin/youtubei/v1/player?prettyPrint=false',
-            options: Options(
-              headers: {
-                'User-Agent': _iosUserAgent,
-                'Content-Type': 'application/json',
-                'X-YouTube-Client-Name': '5',
-                'X-YouTube-Client-Version': '20.03.02',
+    // Fallback: only query ANDROID_VR / IOS if VISIONOS could not resolve (e.g. restricted video)
+    if (qualities.isEmpty) {
+      await Future.wait([
+        () async {
+          try {
+            final vr = YouTubeSpoofClient.androidVrDowngraded;
+            final data = await _requestSpoofPlayer(
+              cacheKey: 'fallback_vr_1_64',
+              videoId: video.videoId,
+              clientId: vr.clientId,
+              clientName: vr.clientName,
+              clientVersion: vr.clientVersion,
+              userAgent: vr.userAgent,
+              clientContext: vr.contextClient,
+              verifyMidStream: false,
+            );
+            if (data == null) return;
+            _parsePlayerResponse(
+              data,
+              userAgent: vr.userAgent,
+              qualities: qualities,
+              audioTracks: audioTracks,
+              onMetadata: absorbMeta,
+              onBestAudio: (url) {
+                if (bestAudioUrl == null && url.isNotEmpty) {
+                  bestAudioUrl = url;
+                  audioUa = vr.userAgent;
+                }
               },
-            ),
-            data: {
-              'videoId': video.videoId,
-              'contentCheckOk': true,
-              'racyCheckOk': true,
-              'context': {
-                'client': {
-                  'clientName': 'IOS',
-                  'clientVersion': '20.03.02',
-                  'deviceMake': 'Apple',
-                  'deviceModel': 'iPhone16,2',
-                  'osName': 'iPhone',
-                  'osVersion': '18.2.1.22C161',
-                  'hl': 'en',
-                  'gl': 'US',
-                },
+            );
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            final data = await _requestSpoofPlayer(
+              cacheKey: 'ios_20_10_4',
+              videoId: video.videoId,
+              clientId: '5',
+              clientName: 'IOS',
+              clientVersion: '20.10.4',
+              userAgent: _iosUserAgent,
+              clientContext: const {
+                'clientName': 'IOS',
+                'clientVersion': '20.10.4',
+                'deviceMake': 'Apple',
+                'deviceModel': 'iPhone16,2',
+                'osName': 'iPhone',
+                'osVersion': '18.3.2',
+                'hl': 'en',
+                'gl': 'US',
               },
-            },
-          );
+              verifyMidStream: false,
+            );
+            if (data == null) return;
+            _parsePlayerResponse(
+              data,
+              userAgent: _iosUserAgent,
+              qualities: qualities,
+              audioTracks: audioTracks,
+              onMetadata: absorbMeta,
+              onBestAudio: (url) {
+                if (bestAudioUrl == null && url.isNotEmpty) {
+                  bestAudioUrl = url;
+                  audioUa = _iosUserAgent;
+                }
+              },
+            );
+          } catch (_) {}
+        }(),
+      ]);
+    }
+
+    // Fallback: ANDROID_TESTSUITE only if all primary Morphe/VR/iOS clients returned empty
+    if (qualities.isEmpty) {
+      try {
+        final data = await _requestSpoofPlayer(
+          cacheKey: 'android_testsuite_1_9',
+          videoId: video.videoId,
+          clientId: '30',
+          clientName: 'ANDROID_TESTSUITE',
+          clientVersion: '1.9',
+          userAgent: _androidTestUserAgent,
+          clientContext: const {
+            'clientName': 'ANDROID_TESTSUITE',
+            'clientVersion': '1.9',
+            'androidSdkVersion': 32,
+            'hl': 'en',
+            'gl': 'US',
+          },
+        );
+        if (data != null) {
           _parsePlayerResponse(
-            res.data,
-            userAgent: _iosUserAgent,
+            data,
+            userAgent: _androidTestUserAgent,
             qualities: qualities,
             onMetadata: absorbMeta,
             onBestAudio: (url) {
               if (bestAudioUrl == null && url.isNotEmpty) {
                 bestAudioUrl = url;
-                audioUa = _iosUserAgent;
+                audioUa = _androidTestUserAgent;
               }
             },
           );
-        } catch (_) {}
-      }().whenComplete(publish),
-
-      // 3. ANDROID Client (provides guaranteed format 18 muxed 360p with zero bot checks + universal audio stream)
-      () async {
-        try {
-          const androidUa = 'com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip';
-          final res = await _dio.post(
-            '$_ytOrigin/youtubei/v1/player?prettyPrint=false',
-            options: Options(
-              headers: {
-                'User-Agent': androidUa,
-                'Content-Type': 'application/json',
-                'X-YouTube-Client-Name': '3',
-                'X-YouTube-Client-Version': '21.26.364',
-              },
-            ),
-            data: {
-              'videoId': video.videoId,
-              'contentCheckOk': true,
-              'racyCheckOk': true,
-              'context': {
-                'client': {
-                  'clientName': 'ANDROID',
-                  'clientVersion': '21.26.364',
-                  'androidSdkVersion': 30,
-                  'osName': 'Android',
-                  'osVersion': '11',
-                  'hl': 'en',
-                  'gl': 'US',
-                },
-              },
-            },
-          );
-          final dynamic data = res.data is String ? jsonDecode(res.data as String) : res.data;
-          if (data is Map) {
-            final streaming = data['streamingData'];
-            if (streaming is Map) {
-              final formats = streaming['formats'];
-              if (formats is List) {
-                for (final f in formats) {
-                  if (f is! Map) continue;
-                  final url = f['url']?.toString() ?? '';
-                  final mime = f['mimeType']?.toString() ?? '';
-                  final itag = (f['itag'] as num?)?.toInt() ?? 18;
-                  if (url.isNotEmpty && mime.contains('mp4')) {
-                    if (bestAudioUrl == null) {
-                      bestAudioUrl = url;
-                      audioUa = androidUa;
-                    }
-                    if (!qualities.any((q) => q.isMuxed && q.itag == itag)) {
-                      qualities.add(
-                        YouTubeQualityStream(
-                          label: '360p (SD Direct)',
-                          badge: 'SD',
-                          height: 360,
-                          itag: itag,
-                          codec: 'MP4',
-                          videoUrl: url,
-                          isMuxed: true,
-                          userAgent: androidUa,
-                        ),
-                      );
-                    }
-                  }
-                }
-              }
-            }
-          }
-        } catch (_) {}
-      }().whenComplete(publish),
-    ]);
-
-    // 5. Fallback: ANDROID_TESTSUITE if qualities is still empty
-    if (qualities.isEmpty) {
-      try {
-        final res = await _dio.post(
-          '$_ytOrigin/youtubei/v1/player?prettyPrint=false',
-          options: Options(
-            headers: {
-              'User-Agent': _androidTestUserAgent,
-              'Content-Type': 'application/json',
-              'X-YouTube-Client-Name': '30',
-              'X-YouTube-Client-Version': '1.9',
-            },
-          ),
-          data: {
-            'videoId': video.videoId,
-            'contentCheckOk': true,
-            'racyCheckOk': true,
-            'context': {
-              'client': {
-                'clientName': 'ANDROID_TESTSUITE',
-                'clientVersion': '1.9',
-                'androidSdkVersion': 32,
-                'hl': 'en',
-                'gl': 'US',
-              },
-            },
-          },
-        );
-        _parsePlayerResponse(
-          res.data,
-          userAgent: _androidTestUserAgent,
-          qualities: qualities,
-          onMetadata: absorbMeta,
-          onBestAudio: (url) {
-            if (bestAudioUrl == null && url.isNotEmpty) {
-              bestAudioUrl = url;
-              audioUa = _androidTestUserAgent;
-            }
-          },
-        );
+        }
       } catch (_) {}
     }
 
-    // Sort qualities from highest resolution (2160p 4K) down to 144p
+    // Sort qualities from highest resolution (2160p 4K) down to 144p,
+    // preferring adaptive DASH streams over legacy muxed streams at equal height.
     qualities.sort((a, b) {
       final hCmp = b.height.compareTo(a.height);
       if (hCmp != 0) return hCmp;
-      if (a.isMuxed != b.isMuxed) return a.isMuxed ? -1 : 1;
+      if (a.isMuxed != b.isMuxed) return a.isMuxed ? 1 : -1;
       return b.bitrate.compareTo(a.bitrate);
     });
 
@@ -1642,11 +2021,15 @@ class YouTubeService {
     dynamic rawData, {
     required String userAgent,
     required List<YouTubeQualityStream> qualities,
+    List<YouTubeAudioTrack>? audioTracks,
+    bool preferOverwrite = false,
     required void Function(String title, String channel, String views, String desc) onMetadata,
     required void Function(String audioUrl) onBestAudio,
   }) {
     final dynamic data = rawData is String ? jsonDecode(rawData) : rawData;
     if (data is! Map) return;
+    final status = data['playabilityStatus']?['status']?.toString();
+    if (status != null && status != 'OK') return;
 
     final details = data['videoDetails'];
     if (details is Map) {
@@ -1660,26 +2043,78 @@ class YouTubeService {
     final streamingData = data['streamingData'];
     if (streamingData is! Map) return;
 
-    // 1. Extract Best Audio Stream (prefer m4a/mp4 high bitrate for crisp sync)
+    // 1. Extract Audio Tracks (preferring native/original language, never random dubs)
     String? clientBestAudio;
     var audioLength = 0;
     var audioMime = 'audio/mp4';
     final adaptive = streamingData['adaptiveFormats'];
     if (adaptive is List) {
-      int bestScore = 0;
+      final bestPerTrack = <String, ({YouTubeAudioTrack track, int score})>{};
       for (final f in adaptive) {
         if (f is! Map) continue;
         final mime = f['mimeType']?.toString() ?? '';
-        final url = f['url']?.toString() ?? '';
-        if (url.isEmpty || !mime.startsWith('audio/')) continue;
+        final rawUrl = f['url']?.toString() ?? '';
+        if (rawUrl.isEmpty || !mime.startsWith('audio/')) continue;
+        if (Uri.tryParse(rawUrl)?.queryParameters['pcm2'] == 'yes') continue;
+        final url = _cleanStreamUrl(rawUrl);
         final br = (f['bitrate'] as num?)?.toInt() ?? 0;
         final mp4Bonus = mime.contains('mp4') ? 60000 : 0;
-        if (br + mp4Bonus > bestScore) {
-          bestScore = br + mp4Bonus;
-          clientBestAudio = url;
-          audioLength = int.tryParse(f['contentLength'].toString()) ?? 0;
-          audioMime = mime.split(';').first;
+        final score = br + mp4Bonus;
+        final aLen = int.tryParse(f['contentLength'].toString()) ?? 0;
+        final aMime = mime.split(';').first;
+
+        final trackMap = f['audioTrack'];
+        final trackId = (trackMap is Map ? trackMap['id']?.toString() : null) ?? 'original';
+        final displayName =
+            (trackMap is Map ? trackMap['displayName']?.toString() : null) ?? 'Original';
+        final isDef = trackMap is Map && trackMap['audioIsDefault'] == true;
+        final isOrig = displayName.toLowerCase().contains('original') ||
+            trackId.endsWith('.4') ||
+            trackId == 'original';
+
+        final prev = bestPerTrack[trackId];
+        if (prev == null || score > prev.score) {
+          bestPerTrack[trackId] = (
+            track: YouTubeAudioTrack(
+              id: trackId,
+              displayName: displayName,
+              isOriginal: isOrig,
+              isDefault: isDef,
+              audioUrl: url,
+              audioLength: aLen,
+              mimeType: aMime,
+              bitrate: br,
+              userAgent: userAgent,
+            ),
+            score: score,
+          );
         }
+      }
+
+      if (bestPerTrack.isNotEmpty) {
+        final sortedTracks = bestPerTrack.values.map((e) => e.track).toList()
+          ..sort((a, b) {
+            if (a.isOriginal != b.isOriginal) return a.isOriginal ? -1 : 1;
+            if (a.isDefault != b.isDefault) return a.isDefault ? -1 : 1;
+            return b.bitrate.compareTo(a.bitrate);
+          });
+
+        if (audioTracks != null) {
+          for (final t in sortedTracks) {
+            final idx = audioTracks.indexWhere(
+                (e) => e.id == t.id || e.displayName == t.displayName);
+            if (idx == -1) {
+              audioTracks.add(t);
+            } else if (preferOverwrite) {
+              audioTracks[idx] = t;
+            }
+          }
+        }
+
+        final primary = sortedTracks.first;
+        clientBestAudio = primary.audioUrl;
+        audioLength = primary.audioLength;
+        audioMime = primary.mimeType;
       }
     }
     if (clientBestAudio != null) {
@@ -1691,29 +2126,35 @@ class YouTubeService {
     if (formats is List) {
       for (final f in formats) {
         if (f is! Map) continue;
-        final url = f['url']?.toString() ?? '';
-        if (url.isEmpty) continue;
+        final rawUrl = f['url']?.toString() ?? '';
+        if (rawUrl.isEmpty) continue;
+        if (Uri.tryParse(rawUrl)?.queryParameters['pcm2'] == 'yes') continue;
+        final url = _cleanStreamUrl(rawUrl);
         final height = (f['height'] as num?)?.toInt() ?? 360;
         final fps = (f['fps'] as num?)?.toInt() ?? 30;
         final br = (f['bitrate'] as num?)?.toInt() ?? 0;
         final itag = (f['itag'] as num?)?.toInt() ?? 18;
+        final clen = int.tryParse(f['contentLength']?.toString() ?? '0') ?? 0;
         final label = _formatQualityLabel(height, fps, isMuxed: true);
         final badge = _qualityBadge(height);
-        if (!qualities.any((q) => q.height == height && q.isMuxed)) {
-          qualities.add(
-            YouTubeQualityStream(
-              label: label,
-              badge: badge,
-              height: height,
-              fps: fps,
-              bitrate: br,
-              itag: itag,
-              codec: 'AVC1',
-              videoUrl: url,
-              isMuxed: true,
-              userAgent: userAgent,
-            ),
-          );
+        final idx = qualities.indexWhere((q) => q.height == height && q.isMuxed);
+        final item = YouTubeQualityStream(
+          label: label,
+          badge: badge,
+          height: height,
+          fps: fps,
+          bitrate: br,
+          itag: itag,
+          codec: 'AVC1',
+          videoUrl: url,
+          isMuxed: true,
+          userAgent: userAgent,
+          contentLength: clen,
+        );
+        if (idx == -1) {
+          qualities.add(item);
+        } else if (preferOverwrite) {
+          qualities[idx] = item;
         }
       }
     }
@@ -1724,8 +2165,10 @@ class YouTubeService {
       for (final f in adaptive) {
         if (f is! Map) continue;
         final mime = f['mimeType']?.toString() ?? '';
-        final url = f['url']?.toString() ?? '';
-        if (url.isEmpty || !mime.startsWith('video/')) continue;
+        final rawUrl = f['url']?.toString() ?? '';
+        if (rawUrl.isEmpty || !mime.startsWith('video/')) continue;
+        if (Uri.tryParse(rawUrl)?.queryParameters['pcm2'] == 'yes') continue;
+        final url = _cleanStreamUrl(rawUrl);
         final height = (f['height'] as num?)?.toInt() ?? 0;
         if (height < 144) continue;
         final fps = (f['fps'] as num?)?.toInt() ?? 30;
@@ -1762,8 +2205,11 @@ class YouTubeService {
       }
 
       for (final entry in bestByHeight.entries) {
-        if (!qualities.any((q) => q.height == entry.key && !q.isMuxed)) {
+        final idx = qualities.indexWhere((q) => q.height == entry.key && !q.isMuxed);
+        if (idx == -1) {
           qualities.add(entry.value);
+        } else if (preferOverwrite) {
+          qualities[idx] = entry.value;
         }
       }
     }

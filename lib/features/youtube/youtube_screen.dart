@@ -18,6 +18,7 @@ import '../auth/auth_service.dart';
 import '../auth/sign_in_screen.dart';
 import '../music/music_providers.dart';
 import 'youtube_service.dart';
+import 'youtube_downloads.dart';
 import 'youtube_account_controls.dart';
 import 'youtube_stream_proxy.dart';
 
@@ -768,15 +769,18 @@ class _YouTubeScreenState extends ConsumerState<YouTubeScreen> {
                             ? _performSearch(_searchController.text)
                             : _loadFeed(selectedCategory),
                         child: ListView.builder(
+                          cacheExtent: 700,
                           padding: const EdgeInsets.only(bottom: 150),
                           itemCount: _videos.length,
                           itemBuilder: (context, index) {
                             final video = _videos[index];
-                            return _YouTubeFeedCard(
-                              video: video,
-                              isDark: isDark,
-                              onTap: () => _openVideo(video),
-                              onMoreTap: () => _showVideoThreeDotSheet(video),
+                            return RepaintBoundary(
+                              child: _YouTubeFeedCard(
+                                video: video,
+                                isDark: isDark,
+                                onTap: () => _openVideo(video),
+                                onMoreTap: () => _showVideoThreeDotSheet(video),
+                              ),
                             );
                           },
                         ),
@@ -1037,6 +1041,7 @@ class _YouTubeDraggablePlayerOverlayState
   YouTubeResolvedVideo? _resolvedData;
   YouTubeWatchNextData? _watchNextData;
   YouTubeQualityStream? _selectedQuality;
+  YouTubeAudioTrack? _selectedAudioTrack;
 
   bool _isResolving = false;
   bool _hasError = false;
@@ -1052,6 +1057,8 @@ class _YouTubeDraggablePlayerOverlayState
   double _playbackSpeed = 1.0;
 
   Duration _position = Duration.zero;
+  final ValueNotifier<Duration> _positionNotifier = ValueNotifier<Duration>(Duration.zero);
+  bool _isScrubbingSlider = false;
   Duration _duration = const Duration(minutes: 3);
   Timer? _hideControlsTimer;
   Timer? _startupTimer;
@@ -1065,11 +1072,13 @@ class _YouTubeDraggablePlayerOverlayState
   Duration? _requestedPosition;
   bool _awaitingPlayback = false;
   bool _manualQuality = false;
+  bool _reResolvedMidStream = false;
   final _triedStreams = <String>{};
 
   static const _pip = MethodChannel('com.aniwhere/youtube_pip');
   final GlobalKey _videoWidgetKey = GlobalKey();
   DateTime _lastMediaSync = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   Future<void> _setPipEligible(bool playing) async {
     if (!Platform.isAndroid) return;
@@ -1123,19 +1132,81 @@ class _YouTubeDraggablePlayerOverlayState
     _progressTimer?.cancel();
     final resume = _awaitingPlayback ? _requestedPosition : _position;
     _requestedPosition = resume;
-    if (selected != null && !selected.isMuxed && !_triedAlternateTransport) {
+    final isMidStreamFailure = resume != null && resume > const Duration(seconds: 15);
+    if (!isMidStreamFailure &&
+        selected != null &&
+        !selected.isHls &&
+        !_triedAlternateTransport) {
       _openQualityStream(selected, resumeAt: resume, manual: _manualQuality,
           useProxy: !_usingProxy);
       return;
     }
     if (!_manualQuality) {
       final choices = _resolvedData?.qualities ?? const <YouTubeQualityStream>[];
-      for (final next in [...choices.where((q) => q.isHls), ...choices.where((q) => q.isMuxed), ...choices]) {
-        if (!_triedStreams.contains(next.videoUrl) && _triedStreams.length < 3) {
+      final ordered = <YouTubeQualityStream>[
+        if (isMidStreamFailure) ...choices.where((q) => q.isHls),
+        ...choices.where((q) => !q.isMuxed && !q.isHls && q.height >= 720 && q.height <= 1080),
+        ...choices.where((q) => !q.isMuxed && !q.isHls && q.height < 720),
+        if (!isMidStreamFailure) ...choices.where((q) => q.isHls),
+        ...choices.where((q) => q.isMuxed),
+        ...choices,
+      ];
+      for (final next in ordered) {
+        if (!_triedStreams.contains(next.videoUrl) && _triedStreams.length < 4) {
           _openQualityStream(next, resumeAt: resume);
           return;
         }
       }
+    }
+    final activeVideo = _loadedVideo;
+    if (!_reResolvedMidStream &&
+        activeVideo != null &&
+        resume != null &&
+        resume > const Duration(seconds: 15)) {
+      _reResolvedMidStream = true;
+      final generation = _loadGeneration;
+      final retryAttempt = ++_attempt;
+      setState(() => _isBuffering = true);
+      ref.read(youtubeServiceProvider).resolveVideo(activeVideo).then((fresh) {
+        if (!mounted ||
+            generation != _loadGeneration ||
+            retryAttempt != _attempt ||
+            _loadedVideo?.videoId != activeVideo.videoId) {
+          return;
+        }
+        if (fresh.qualities.isEmpty) {
+          setState(() {
+            _hasError = true;
+            _isBuffering = false;
+            _isResolving = false;
+          });
+          return;
+        }
+        _triedStreams.clear();
+        setState(() {
+          _resolvedData = fresh;
+          if (fresh.audioTracks.isNotEmpty) {
+            _selectedAudioTrack = fresh.audioTracks.first;
+          }
+        });
+        final adaptive = fresh.qualities.where((q) => !q.isMuxed && !q.isHls).toList();
+        final pick = adaptive.firstWhere(
+          (q) => q.height == (_selectedQuality?.height ?? 720),
+          orElse: () => adaptive.firstWhere(
+            (q) => q.height >= 720 && q.height <= 1080,
+            orElse: () => adaptive.isNotEmpty ? adaptive.first : fresh.qualities.first,
+          ),
+        );
+        _openQualityStream(pick, resumeAt: resume, manual: _manualQuality);
+      }).catchError((_) {
+        if (!mounted || retryAttempt != _attempt) return;
+        setState(() {
+          _hasError = true;
+          _isBuffering = false;
+          _isResolving = false;
+        });
+      });
+      return;
     }
     _attempt++;
     _awaitingPlayback = false;
@@ -1219,6 +1290,7 @@ class _YouTubeDraggablePlayerOverlayState
     _stopMediaNotification();
     if (Platform.isAndroid) _pip.setMethodCallHandler(null);
     _disposePlayer();
+    _positionNotifier.dispose();
     _expandController.dispose();
     super.dispose();
   }
@@ -1236,7 +1308,22 @@ class _YouTubeDraggablePlayerOverlayState
     _progressTimer?.cancel();
     if (!_isPlaying || _awaitingPlayback || _hasError || _loadedVideo == null) return;
     final attempt = _attempt;
-    _progressTimer = Timer(const Duration(seconds: 15), () => _streamFailed(attempt));
+    _progressTimer = Timer(const Duration(seconds: 25), () => _streamFailed(attempt));
+  }
+
+  Future<void> _seekTo(Duration target) async {
+    final maxDur = _duration > Duration.zero ? _duration : const Duration(hours: 12);
+    final clamped = target < Duration.zero
+        ? Duration.zero
+        : (target > maxDur ? maxDur : target);
+    _lastSeekAt = DateTime.now();
+    _position = clamped;
+    _positionNotifier.value = clamped;
+    _progressTimer?.cancel();
+    await _videoPlayer?.seek(clamped);
+    _watchForStall();
+    _syncMediaNotification(force: true);
+    _scheduleHideControls();
   }
 
   void _ensurePlayerInitialized() {
@@ -1251,7 +1338,10 @@ class _YouTubeDraggablePlayerOverlayState
         _startupTimer?.cancel();
         _watchForStall();
       }
-      setState(() => _position = pos);
+      _position = pos;
+      if (!_isScrubbingSlider) {
+        _positionNotifier.value = pos;
+      }
       _syncMediaNotification();
     });
     _errorSub = _videoPlayer!.stream.error.listen((_) {
@@ -1287,6 +1377,9 @@ class _YouTubeDraggablePlayerOverlayState
     });
     _completedSub = _videoPlayer!.stream.completed.listen((done) {
       if (done && mounted && !_opening && !_hasError && !_isResolving && _loadedVideo != null) {
+        if (DateTime.now().difference(_lastSeekAt).inSeconds < 4) {
+          return;
+        }
         _progressTimer?.cancel();
         final duration = _videoPlayer!.state.duration;
         if (duration - _position > const Duration(seconds: 5)) {
@@ -1322,11 +1415,15 @@ class _YouTubeDraggablePlayerOverlayState
     final load = ++_attempt;
     _startupTimer?.cancel();
     _manualQuality = false;
+    _reResolvedMidStream = false;
     _opening = false;
     _progressTimer?.cancel();
     _triedStreams.clear();
     _awaitingPlayback = true;
     _loadedVideo = video;
+    _selectedAudioTrack = null;
+    _position = Duration.zero;
+    _positionNotifier.value = Duration.zero;
     setState(() {
       _isResolving = true;
       _hasError = false;
@@ -1359,13 +1456,65 @@ class _YouTubeDraggablePlayerOverlayState
       }
     });
 
+    // If video is already downloaded offline, play the local file immediately
+    final offline = ref.read(youtubeDownloadsProvider).findById(video.videoId);
+    if (offline != null) {
+      _ensurePlayerInitialized();
+      if (_videoPlayer != null) {
+        setState(() {
+          _isResolving = false;
+          _hasError = false;
+          _awaitingPlayback = true;
+        });
+        try {
+          if (_videoPlayer!.platform is NativePlayer) {
+            final np = _videoPlayer!.platform as NativePlayer;
+            if (offline.audioPath != null && offline.audioPath!.isNotEmpty) {
+              await np.setProperty('audio-file', offline.audioPath!);
+            } else {
+              await np.setProperty('audio-file', '');
+            }
+          }
+          await _videoPlayer!.open(Media(offline.filePath), play: true);
+          _setPipEligible(true);
+          _scheduleHideControls();
+        } catch (_) {}
+      }
+      // Still resolve qualities in background so user can switch/download other resolutions
+      service.resolveVideo(video, onAvailable: (data) {
+        if (mounted && generation == _loadGeneration && _loadedVideo?.videoId == video.videoId) {
+          setState(() => _resolvedData = data);
+        }
+      }).catchError((_) => YouTubeResolvedVideo(
+            videoId: video.videoId,
+            title: video.title,
+            channelName: video.channelName,
+            viewCountText: video.viewCountText,
+            description: '',
+            qualities: const [],
+          ));
+      return;
+    }
+
     void accept(YouTubeResolvedVideo data) {
       if (!mounted || generation != _loadGeneration || _loadedVideo?.videoId != video.videoId) return;
-      setState(() => _resolvedData = data);
+      setState(() {
+        _resolvedData = data;
+        if (_selectedAudioTrack == null && data.audioTracks.isNotEmpty) {
+          _selectedAudioTrack = data.audioTracks.first;
+        }
+      });
       if (data.qualities.isEmpty || _selectedQuality != null) return;
-      final first = data.qualities.firstWhere((q) => q.isMuxed, orElse: () =>
-          data.qualities.firstWhere((q) => q.height >= 720 && q.height <= 1080,
-              orElse: () => data.qualities.first));
+      final adaptive = data.qualities.where((q) => !q.isMuxed && !q.isHls).toList();
+      final first = adaptive.firstWhere(
+        (q) => q.height == 720,
+        orElse: () => adaptive.firstWhere(
+          (q) => q.height == 1080,
+          orElse: () => adaptive.isNotEmpty
+              ? adaptive.firstWhere((q) => q.height <= 1080, orElse: () => adaptive.first)
+              : data.qualities.first,
+        ),
+      );
       setState(() => _isResolving = false);
       _openQualityStream(first);
       _scheduleHideControls();
@@ -1391,7 +1540,7 @@ class _YouTubeDraggablePlayerOverlayState
     if (_videoPlayer == null) return;
     _manualQuality = manual;
     _triedAlternateTransport = useProxy != null;
-    _usingProxy = useProxy ?? (!stream.isMuxed && stream.height >= 2160);
+    _usingProxy = useProxy ?? !stream.isHls;
     _opening = true;
     _progressTimer?.cancel();
     _requestedPosition = resumeAt;
@@ -1407,22 +1556,36 @@ class _YouTubeDraggablePlayerOverlayState
       });
 
       String playUrl = stream.videoUrl;
-      // Route through local chunking proxy for iOS/adaptive streams to avoid HTTP 403 Forbidden
+      // Route through local chunking proxy for all non-HLS streams so seeking
+      // never hits YouTube CDN's HTTP 403 on open-ended Range requests.
       if (!stream.isMuxed) {
         var videoUrl = stream.videoUrl;
-        var audioUrl = stream.audioUrl!;
+        final activeTrack = _selectedAudioTrack;
+        var audioUrl = activeTrack?.audioUrl ?? stream.audioUrl!;
+        final audioLen = activeTrack?.audioLength ?? stream.audioLength;
+        final audioMime = activeTrack?.mimeType ?? stream.audioMimeType;
+        final audioUa = (activeTrack != null && activeTrack.userAgent.isNotEmpty)
+            ? activeTrack.userAgent
+            : stream.userAgent;
         if (_usingProxy) {
           videoUrl = await YouTubeStreamProxy().getProxyUrl(
             remoteUrl: videoUrl, userAgent: stream.userAgent,
             totalLength: stream.contentLength, mimeType: stream.mimeType,
           );
           audioUrl = await YouTubeStreamProxy().getProxyUrl(
-            remoteUrl: audioUrl, userAgent: stream.userAgent,
-            totalLength: stream.audioLength, mimeType: stream.audioMimeType,
+            remoteUrl: audioUrl, userAgent: audioUa,
+            totalLength: audioLen, mimeType: audioMime,
           );
         }
         String edlSource(String url) => '%${utf8.encode(url).length}%$url';
         playUrl = 'edl://!no_clip;${edlSource(videoUrl)};!new_stream;!no_clip;${edlSource(audioUrl)}';
+      } else if (_usingProxy) {
+        playUrl = await YouTubeStreamProxy().getProxyUrl(
+          remoteUrl: stream.videoUrl,
+          userAgent: stream.userAgent,
+          totalLength: stream.contentLength,
+          mimeType: stream.mimeType,
+        );
       }
 
       if (!mounted || attempt != _attempt) return;
@@ -1559,15 +1722,10 @@ class _YouTubeDraggablePlayerOverlayState
         _GlassSheetOptionPill(
           icon: Icons.headphones_rounded,
           title: 'Audio track',
-          trailingText: audioSummary,
+          trailingText: _selectedAudioTrack?.displayName ?? audioSummary,
           onTap: () {
             Navigator.pop(context);
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(audioSummary),
-                behavior: SnackBarBehavior.floating,
-              ),
-            );
+            _showAudioTrackPickerSheet();
           },
         ),
         _GlassSheetOptionPill(
@@ -1613,6 +1771,15 @@ class _YouTubeDraggablePlayerOverlayState
           onTap: () {
             Navigator.pop(context);
             _showZoomPickerSheet();
+          },
+        ),
+        _GlassSheetOptionPill(
+          icon: Icons.devices_other_rounded,
+          title: 'Default client',
+          trailingText: YouTubeService.selectedSpoofClient.label,
+          onTap: () {
+            Navigator.pop(context);
+            _showDefaultClientPickerSheet();
           },
         ),
         _GlassSheetOptionPill(
@@ -1698,6 +1865,175 @@ class _YouTubeDraggablePlayerOverlayState
           },
         );
       }).toList(),
+    );
+  }
+
+  void _showDefaultClientPickerSheet() {
+    final current = YouTubeService.selectedSpoofClient;
+    showFrostedGlassSheet(
+      context: context,
+      title: 'Default client',
+      children: YouTubeSpoofClient.values.map((client) {
+        final isSelected = client == current;
+        return _GlassSheetOptionPill(
+          icon: isSelected ? Icons.check_rounded : Icons.smartphone_rounded,
+          title: client.label,
+          trailingText: isSelected ? 'Active' : '',
+          onTap: () async {
+            Navigator.pop(context);
+            await YouTubeService.setSelectedSpoofClient(client);
+            final active = _loadedVideo;
+            if (mounted && active != null) {
+              _loadAndPlayVideo(active);
+            }
+          },
+        );
+      }).toList(),
+    );
+  }
+
+  void _showAudioTrackPickerSheet() {
+    final tracks = _resolvedData?.audioTracks ?? [];
+    if (tracks.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Original video audio is active'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    showFrostedGlassSheet(
+      context: context,
+      title: 'Audio Language',
+      children: tracks.map((t) {
+        final isSelected = _selectedAudioTrack?.id == t.id ||
+            (_selectedAudioTrack == null && tracks.first.id == t.id);
+        return _GlassSheetOptionPill(
+          icon: t.isOriginal ? Icons.record_voice_over_rounded : Icons.translate_rounded,
+          title: t.displayName,
+          subtitle: t.isOriginal ? 'Native video language' : 'Dubbed audio track',
+          trailingText: isSelected ? 'Active' : '',
+          onTap: () {
+            Navigator.pop(context);
+            setState(() => _selectedAudioTrack = t);
+            final q = _selectedQuality;
+            if (q != null && !q.isMuxed) {
+              _openQualityStream(q, resumeAt: _position, manual: true);
+            } else if (_resolvedData != null) {
+              final adaptive = _resolvedData!.qualities.firstWhere(
+                (item) => !item.isMuxed,
+                orElse: () => _resolvedData!.qualities.first,
+              );
+              _openQualityStream(adaptive, resumeAt: _position, manual: true);
+            }
+          },
+        );
+      }).toList(),
+    );
+  }
+
+  Future<void> _showDownloadVideoSheet(YouTubeVideoItem video) async {
+    HapticFeedback.lightImpact();
+    var qualities = _resolvedData?.qualities ?? [];
+    if (qualities.isEmpty) {
+      try {
+        final resolved = await ref.read(youtubeServiceProvider).resolveVideo(video);
+        if (mounted && _loadedVideo?.videoId == video.videoId) {
+          setState(() => _resolvedData = resolved);
+        }
+        qualities = resolved.qualities;
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
+    final downloadsState = ref.read(youtubeDownloadsProvider);
+    final existing = downloadsState.findById(video.videoId);
+    final isDownloading = downloadsState.isDownloading(video.videoId);
+    final progress = downloadsState.progressByVideoId[video.videoId] ?? 0.0;
+    final status = downloadsState.statusByVideoId[video.videoId] ?? '';
+
+    if (qualities.isEmpty && existing == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Resolving video streams, try again in a moment...')),
+      );
+      return;
+    }
+
+    showFrostedGlassSheet(
+      context: context,
+      title: 'Download Video (Up to 4K)',
+      children: [
+        if (isDownloading)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(status, style: const TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                LinearProgressIndicator(
+                  value: progress.clamp(0.0, 1.0),
+                  color: const Color(0xFFE52D27),
+                ),
+              ],
+            ),
+          ),
+        if (existing != null)
+          _GlassSheetOptionPill(
+            icon: Icons.delete_outline_rounded,
+            title: 'Downloaded · ${existing.qualityLabel} (${existing.formattedSize})',
+            subtitle: 'Tap to remove from Library downloads',
+            onTap: () async {
+              Navigator.pop(context);
+              await ref.read(youtubeDownloadsProvider.notifier).deleteDownload(video.videoId);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Removed downloaded video')),
+                );
+              }
+            },
+          ),
+        ...qualities.map((q) {
+          final is4k = q.height >= 2160;
+          final is2k = q.height >= 1440 && q.height < 2160;
+          return _GlassSheetOptionPill(
+            icon: is4k
+                ? Icons.four_k_rounded
+                : (is2k ? Icons.hd_rounded : Icons.download_rounded),
+            title: is4k
+                ? '${q.label} · Ultra HD'
+                : (is2k ? '${q.label} · Quad HD' : q.label),
+            subtitle: q.isMuxed ? 'MP4 · Video + Audio' : 'Adaptive HD · Merged MP4',
+            onTap: () async {
+              Navigator.pop(context);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Downloading ${q.label} to Library...')),
+              );
+              try {
+                await ref.read(youtubeDownloadsProvider.notifier).downloadVideo(
+                      video: video,
+                      quality: q,
+                      resolvedTitle: _resolvedData?.title,
+                      resolvedChannel: _resolvedData?.channelName,
+                    );
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Saved ${q.label} to Library → Videos')),
+                  );
+                }
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Download failed: $e')),
+                  );
+                }
+              }
+            },
+          );
+        }),
+      ],
     );
   }
 
@@ -1889,22 +2225,9 @@ class _YouTubeDraggablePlayerOverlayState
             },
             child: Material(
             color: Colors.black,
-            child: systemPip
-                ? (_videoController != null
-                    ? Video(
-                        key: _videoWidgetKey,
-                        pauseUponEnteringBackgroundMode: false,
-                        controller: _videoController!,
-                        fit: BoxFit.contain,
-                        controls: NoVideoControls,
-                      )
-                    : CachedNetworkImage(
-                        imageUrl: activeVideo.thumbnailUrl,
-                        fit: BoxFit.cover,
-                      ))
-                : (t < 0.28
-                    ? _buildFloatingPiPMiniPlayer(activeVideo)
-                    : _buildFullPlayerLayout(activeVideo, screenW, screenH, topPad, t)),
+            child: (!systemPip && t < 0.28)
+                ? _buildFloatingPiPMiniPlayer(activeVideo)
+                : _buildFullPlayerLayout(activeVideo, screenW, screenH, topPad, t, systemPip: systemPip),
           ),
           ),
         ),
@@ -1918,10 +2241,6 @@ class _YouTubeDraggablePlayerOverlayState
   /// - Tap or swipe up to expand back to the full YouTube player!
   /// - Swipe down/right or tap `✕` to close.
   Widget _buildFloatingPiPMiniPlayer(YouTubeVideoItem video) {
-    final progress = _duration.inMilliseconds > 0
-        ? (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
-        : 0.0;
-
     return Pressable(
       behavior: HitTestBehavior.opaque,
       onTap: _expandToFullPlayer,
@@ -1989,11 +2308,19 @@ class _YouTubeDraggablePlayerOverlayState
             left: 0,
             right: 0,
             bottom: 0,
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 3.0,
-              backgroundColor: Colors.white24,
-              valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFE52D27)),
+            child: ValueListenableBuilder<Duration>(
+              valueListenable: _positionNotifier,
+              builder: (_, pos, _) {
+                final p = _duration.inMilliseconds > 0
+                    ? (pos.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
+                    : 0.0;
+                return LinearProgressIndicator(
+                  value: p,
+                  minHeight: 3.0,
+                  backgroundColor: Colors.white24,
+                  valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFE52D27)),
+                );
+              },
             ),
           ),
         ],
@@ -2007,10 +2334,15 @@ class _YouTubeDraggablePlayerOverlayState
     double screenW,
     double screenH,
     double topPad,
-    double expandFactor,
-  ) {
-    if (_isFullscreen) {
-      return _buildVideoSurfaceWithGlassControls(video, isLandscapeFull: true);
+    double expandFactor, {
+    bool systemPip = false,
+  }) {
+    if (_isFullscreen || systemPip) {
+      return _buildVideoSurfaceWithGlassControls(
+        video,
+        isLandscapeFull: true,
+        hideControls: systemPip,
+      );
     }
 
     return Column(
@@ -2037,24 +2369,18 @@ class _YouTubeDraggablePlayerOverlayState
   Widget _buildVideoSurfaceWithGlassControls(
     YouTubeVideoItem video, {
     required bool isLandscapeFull,
+    bool hideControls = false,
   }) {
-    final progress = _duration.inMilliseconds > 0
-        ? (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
-        : 0.0;
-
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: _toggleControls,
       onDoubleTapDown: (details) {
         final w = MediaQuery.of(context).size.width;
         if (details.localPosition.dx < w / 2) {
-          final target = _position - const Duration(seconds: 10);
-          _videoPlayer?.seek(target < Duration.zero ? Duration.zero : target);
+          _seekTo(_position - const Duration(seconds: 10));
         } else {
-          final target = _position + const Duration(seconds: 10);
-          _videoPlayer?.seek(target > _duration ? _duration : target);
+          _seekTo(_position + const Duration(seconds: 10));
         }
-        _scheduleHideControls();
       },
       onLongPressStart: (_) {
         HapticFeedback.mediumImpact();
@@ -2076,7 +2402,7 @@ class _YouTubeDraggablePlayerOverlayState
                       key: _videoWidgetKey,
                       pauseUponEnteringBackgroundMode: false,
                       controller: _videoController!,
-                      fit: _videoFit,
+                      fit: hideControls ? BoxFit.contain : _videoFit,
                       controls: NoVideoControls,
                     ),
                   )
@@ -2146,7 +2472,7 @@ class _YouTubeDraggablePlayerOverlayState
             ),
 
           // ── Frosted Glass Overlay Controls matching Screenshot 1 ──
-          if (_showControls && !_hasError)
+          if (_showControls && !_hasError && !hideControls)
             AnimatedOpacity(
               opacity: _showControls ? 1.0 : 0.0,
               duration: const Duration(milliseconds: 180),
@@ -2241,15 +2567,27 @@ class _YouTubeDraggablePlayerOverlayState
                       bottom: 12,
                       child: Row(
                         children: [
-                          Text(
-                            '${_formatDuration(_position)} / ${_formatDuration(_duration)}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
+                          ValueListenableBuilder<Duration>(
+                            valueListenable: _positionNotifier,
+                            builder: (_, pos, _) => Text(
+                              '${_formatDuration(pos)} / ${_formatDuration(_duration)}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                           const Spacer(),
+                          if ((_resolvedData?.audioTracks.length ?? 0) > 1) ...[
+                            _GlassCircleButton(
+                              icon: Icons.translate_rounded,
+                              size: 36,
+                              iconSize: 18,
+                              onTap: _showAudioTrackPickerSheet,
+                            ),
+                            const SizedBox(width: 8),
+                          ],
                           _GlassCircleButton(
                             icon: Icons.speed_rounded,
                             size: 36,
@@ -2280,33 +2618,52 @@ class _YouTubeDraggablePlayerOverlayState
               ),
             ),
 
-          // Bottom-edge Red Seek Slider with Red Thumb (matching Screenshot 1)
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: 16,
-            child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 2.8,
-                activeTrackColor: const Color(0xFFE52D27),
-                inactiveTrackColor: Colors.white24,
-                thumbColor: const Color(0xFFE52D27),
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.0),
-                overlayShape: const RoundSliderOverlayShape(overlayRadius: 12.0),
-              ),
-              child: Slider(
-                value: progress,
-                onChanged: (v) {
-                  final target = Duration(
-                    milliseconds: (v * _duration.inMilliseconds).round(),
-                  );
-                  setState(() => _position = target);
-                  _videoPlayer?.seek(target);
-                },
+          // Bottom-edge Red Seek Slider with Red Thumb (hidden during playback, shown on tap)
+          if (_showControls && !_hasError && !hideControls)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 16,
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 2.8,
+                  activeTrackColor: const Color(0xFFE52D27),
+                  inactiveTrackColor: Colors.white24,
+                  thumbColor: const Color(0xFFE52D27),
+                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.0),
+                  overlayShape: const RoundSliderOverlayShape(overlayRadius: 12.0),
+                ),
+                child: ValueListenableBuilder<Duration>(
+                  valueListenable: _positionNotifier,
+                  builder: (_, pos, _) {
+                    final sliderVal = _duration.inMilliseconds > 0
+                        ? (pos.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
+                        : 0.0;
+                    return Slider(
+                      value: sliderVal,
+                      onChangeStart: (_) {
+                        _isScrubbingSlider = true;
+                        _hideControlsTimer?.cancel();
+                      },
+                      onChanged: (v) {
+                        final target = Duration(
+                          milliseconds: (v * _duration.inMilliseconds).round(),
+                        );
+                        _positionNotifier.value = target;
+                      },
+                      onChangeEnd: (v) {
+                        _isScrubbingSlider = false;
+                        final target = Duration(
+                          milliseconds: (v * _duration.inMilliseconds).round(),
+                        );
+                        _seekTo(target);
+                      },
+                    );
+                  },
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -2495,10 +2852,26 @@ class _YouTubeDraggablePlayerOverlayState
                 },
               ),
               const SizedBox(width: 8),
-              _buildActionPill(
-                icon: Icons.download_rounded,
-                label: 'Download',
-                onTap: _showQualityPickerSheet,
+              Builder(
+                builder: (context) {
+                  final dlState = ref.watch(youtubeDownloadsProvider);
+                  final isDownloading = dlState.isDownloading(video.videoId);
+                  final progress = dlState.progressByVideoId[video.videoId] ?? 0.0;
+                  final downloaded = dlState.findById(video.videoId);
+                  final label = isDownloading
+                      ? '${(progress * 100).round()}%'
+                      : (downloaded != null ? 'Saved' : 'Download');
+                  final icon = isDownloading
+                      ? Icons.downloading_rounded
+                      : (downloaded != null
+                          ? Icons.download_done_rounded
+                          : Icons.download_rounded);
+                  return _buildActionPill(
+                    icon: icon,
+                    label: label,
+                    onTap: () => _showDownloadVideoSheet(video),
+                  );
+                },
               ),
               const SizedBox(width: 8),
               _buildActionPill(

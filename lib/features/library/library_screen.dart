@@ -14,6 +14,8 @@ import '../../data/sources/source_registry.dart';
 import '../../ui/widgets/glass_app_bar.dart';
 import '../music/music_action_sheets.dart';
 import '../music/music_providers.dart';
+import '../youtube/youtube_downloads.dart';
+import '../youtube/youtube_screen.dart';
 
 /// Provider for filtered and sorted library entries
 final filteredLibraryProvider = Provider<List<LibraryEntry>>((ref) {
@@ -84,6 +86,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   final List<_LibraryTab> _tabs = [
     const _LibraryTab('Music', null, isMusic: true),
+    const _LibraryTab('Videos', null, isVideos: true),
     const _LibraryTab('Manga', MediaType.manga),
     const _LibraryTab('Anime', MediaType.anime),
     const _LibraryTab('Novels', MediaType.novel),
@@ -181,6 +184,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
           if (tab.isMusic) {
             return const _MusicLibraryTabView();
           }
+          if (tab.isVideos) {
+            return _DownloadedVideosTabView(searchQuery: _searchQuery);
+          }
           return _LibraryTabView(
             mediaType: tab.type,
             searchQuery: _searchQuery,
@@ -205,8 +211,14 @@ class _LibraryTab {
   final String label;
   final MediaType? type;
   final bool isMusic;
+  final bool isVideos;
 
-  const _LibraryTab(this.label, this.type, {this.isMusic = false});
+  const _LibraryTab(
+    this.label,
+    this.type, {
+    this.isMusic = false,
+    this.isVideos = false,
+  });
 }
 
 /// Tab view showing filtered library entries
@@ -1545,6 +1557,203 @@ class _MusicLibraryTabView extends ConsumerWidget {
         color: isDark ? Colors.white38 : Colors.black38,
         size: 26,
       ),
+    );
+  }
+}
+
+/// Downloaded YouTube Videos section inside the Library tab
+class _DownloadedVideosTabView extends ConsumerWidget {
+  final String searchQuery;
+
+  const _DownloadedVideosTabView({this.searchQuery = ''});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final dlState = ref.watch(youtubeDownloadsProvider);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final query = searchQuery.trim().toLowerCase();
+
+    final videos = query.isEmpty
+        ? dlState.videos
+        : dlState.videos
+            .where((v) =>
+                v.title.toLowerCase().contains(query) ||
+                v.channelName.toLowerCase().contains(query))
+            .toList();
+
+    final activeEntries = dlState.progressByVideoId.entries.toList();
+
+    if (videos.isEmpty && activeEntries.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.video_library_outlined,
+                size: 56,
+                color: isDark ? Colors.white24 : Colors.black26,
+              ),
+              const SizedBox(height: 14),
+              Text(
+                query.isNotEmpty
+                    ? 'No matching downloaded videos'
+                    : 'No Downloaded YouTube Videos',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? Colors.white70 : Colors.black87,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Tap Download on any YouTube video to save up to 4K offline.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: isDark ? Colors.white38 : Colors.black45,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 120),
+      children: [
+        if (activeEntries.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Downloading',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: isDark ? Colors.white70 : Colors.black87,
+              ),
+            ),
+          ),
+          ...activeEntries.map((entry) {
+            final status = dlState.statusByVideoId[entry.key] ?? 'Downloading...';
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(14),
+              decoration: AppColors.appleGlassDecoration(isDark: isDark, radius: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    status,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  LinearProgressIndicator(
+                    value: entry.value.clamp(0.0, 1.0),
+                    color: const Color(0xFFE52D27),
+                  ),
+                ],
+              ),
+            );
+          }),
+          const SizedBox(height: 8),
+        ],
+        ...videos.map((video) {
+          return Pressable(
+            onTap: () {
+              ref.read(musicPlayerProvider.notifier).pause();
+              ref.read(activeYouTubeVideoProvider.notifier).state =
+                  video.toVideoItem();
+              ref.read(isYouTubePlayerExpandedProvider.notifier).state = true;
+            },
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(10),
+              decoration: AppColors.appleGlassDecoration(isDark: isDark, radius: 16),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: CachedNetworkImage(
+                      imageUrl: video.thumbnailUrl,
+                      width: 120,
+                      height: 68,
+                      fit: BoxFit.cover,
+                      errorWidget: (_, _, _) => Container(
+                        width: 120,
+                        height: 68,
+                        color: Colors.black26,
+                        child: const Icon(Icons.play_arrow_rounded, color: Colors.white54),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          video.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: isDark ? Colors.white : Colors.black87,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${video.channelName} · ${video.formattedSize}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: isDark ? Colors.white54 : Colors.black54,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE52D27).withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            video.qualityLabel,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFFE52D27),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: Icon(
+                      Icons.delete_outline_rounded,
+                      color: isDark ? Colors.white54 : Colors.black45,
+                    ),
+                    onPressed: () {
+                      ref
+                          .read(youtubeDownloadsProvider.notifier)
+                          .deleteDownload(video.videoId);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
     );
   }
 }

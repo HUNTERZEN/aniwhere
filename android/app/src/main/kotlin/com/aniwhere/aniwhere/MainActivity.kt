@@ -15,7 +15,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadata
+import android.media.MediaMuxer
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.ConnectivityManager
@@ -54,14 +58,14 @@ class MainActivity : FlutterActivity() {
 
     @android.annotation.TargetApi(Build.VERSION_CODES.O)
     private fun videoPipParams(): PictureInPictureParams {
-        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(youtubePlaying)
-        return builder.build()
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .build()
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (youtubePlaying && supportsVideoPip() && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        if (youtubePlaying && supportsVideoPip()) {
             enterPictureInPictureMode(videoPipParams())
         }
     }
@@ -225,6 +229,16 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(true)
                 }
+                "muxVideoAudio" -> {
+                    val videoPath = call.argument<String>("videoPath") ?: ""
+                    val audioPath = call.argument<String>("audioPath") ?: ""
+                    val outputPath = call.argument<String>("outputPath") ?: ""
+                    val useWebm = call.argument<Boolean>("useWebm") ?: false
+                    executor.execute {
+                        val ok = muxStreams(videoPath, audioPath, outputPath, useWebm)
+                        runOnUiThread { result.success(ok) }
+                    }
+                }
                 "saveToDownloads" -> {
                     val filePath = call.argument<String>("filePath") ?: ""
                     val fileName = call.argument<String>("fileName") ?: "song.m4a"
@@ -289,6 +303,79 @@ class MainActivity : FlutterActivity() {
             registerReceiver(actionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             registerReceiver(actionReceiver, filter)
+        }
+    }
+
+    private fun muxStreams(videoPath: String, audioPath: String, outputPath: String, useWebm: Boolean): Boolean {
+        val videoExtractor = MediaExtractor()
+        val audioExtractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        return try {
+            videoExtractor.setDataSource(videoPath)
+            audioExtractor.setDataSource(audioPath)
+            val format = if (useWebm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+            } else {
+                MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            }
+            muxer = MediaMuxer(outputPath, format)
+
+            var vTrack = -1
+            for (i in 0 until videoExtractor.trackCount) {
+                val fmt = videoExtractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("video/")) {
+                    videoExtractor.selectTrack(i)
+                    vTrack = muxer.addTrack(fmt)
+                    break
+                }
+            }
+
+            var aTrack = -1
+            for (i in 0 until audioExtractor.trackCount) {
+                val fmt = audioExtractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("audio/")) {
+                    audioExtractor.selectTrack(i)
+                    aTrack = muxer.addTrack(fmt)
+                    break
+                }
+            }
+
+            if (vTrack < 0 || aTrack < 0) return false
+            muxer.start()
+
+            val buf = java.nio.ByteBuffer.allocate(1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+
+            fun copyTrack(ext: MediaExtractor, trackIdx: Int) {
+                while (true) {
+                    info.offset = 0
+                    info.size = ext.readSampleData(buf, 0)
+                    if (info.size < 0) break
+                    info.presentationTimeUs = ext.sampleTime
+                    val sampleFlags = ext.sampleFlags
+                    info.flags = if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                        MediaCodec.BUFFER_FLAG_KEY_FRAME
+                    } else {
+                        0
+                    }
+                    muxer.writeSampleData(trackIdx, buf, info)
+                    ext.advance()
+                }
+            }
+
+            copyTrack(videoExtractor, vTrack)
+            copyTrack(audioExtractor, aTrack)
+            muxer.stop()
+            true
+        } catch (_: Throwable) {
+            try { File(outputPath).delete() } catch (_: Throwable) {}
+            false
+        } finally {
+            try { muxer?.release() } catch (_: Throwable) {}
+            try { videoExtractor.release() } catch (_: Throwable) {}
+            try { audioExtractor.release() } catch (_: Throwable) {}
         }
     }
 

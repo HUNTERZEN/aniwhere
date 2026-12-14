@@ -33,7 +33,9 @@ class YouTubeStreamProxy {
   final Map<String, _ProxyTarget> _targets = {};
   int _counter = 0;
   final HttpClient _client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 8);
+    ..connectionTimeout = const Duration(seconds: 6)
+    ..idleTimeout = const Duration(seconds: 5)
+    ..maxConnectionsPerHost = 16;
 
   bool get isRunning => _server != null;
 
@@ -75,8 +77,12 @@ class YouTubeStreamProxy {
       ext = 'm4a';
     }
 
+    final cleanUrl = remoteUrl.contains('ump=1')
+        ? remoteUrl.replaceAll('&ump=1', '').replaceAll('?ump=1&', '?')
+        : remoteUrl;
+
     _targets[id] = _ProxyTarget(
-      remoteUrl: remoteUrl,
+      remoteUrl: cleanUrl,
       userAgent: userAgent,
       totalLength: totalLength,
       mimeType: mimeType,
@@ -132,14 +138,38 @@ class YouTubeStreamProxy {
           if (parsed != null && parsed > 0) {
             target.totalLength = parsed;
           }
+        } else if (probeResp.statusCode == HttpStatus.ok &&
+            probeResp.headers.contentLength > 0) {
+          target.totalLength = probeResp.headers.contentLength;
         }
         await probeResp.listen(null).cancel();
       } catch (_) {}
     }
 
     if (target.totalLength <= 0) {
-      request.response.statusCode = HttpStatus.badGateway;
-      await request.response.close();
+      // Fallback: pipe upstream directly when totalLength cannot be probed
+      try {
+        final req = await _client.getUrl(Uri.parse(target.remoteUrl));
+        req.headers.set(HttpHeaders.userAgentHeader, target.userAgent);
+        final range = request.headers.value(HttpHeaders.rangeHeader);
+        if (range != null) req.headers.set(HttpHeaders.rangeHeader, range);
+        final upstream = await req.close().timeout(const Duration(seconds: 8));
+        request.response.bufferOutput = false;
+        request.response.statusCode = upstream.statusCode;
+        final ct = upstream.headers.value(HttpHeaders.contentTypeHeader);
+        if (ct != null) request.response.headers.set(HttpHeaders.contentTypeHeader, ct);
+        final cr = upstream.headers.value(HttpHeaders.contentRangeHeader);
+        if (cr != null) request.response.headers.set(HttpHeaders.contentRangeHeader, cr);
+        if (upstream.headers.contentLength > 0) {
+          request.response.headers.contentLength = upstream.headers.contentLength;
+        }
+        await upstream.pipe(request.response);
+      } catch (_) {
+        try {
+          request.response.statusCode = HttpStatus.badGateway;
+          await request.response.close();
+        } catch (_) {}
+      }
       return;
     }
     final total = target.totalLength;
@@ -158,6 +188,7 @@ class YouTubeStreamProxy {
     }
 
     final response = request.response;
+    response.bufferOutput = false;
     if (start < 0 || start >= total || end < start) {
       response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
       response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
@@ -175,6 +206,9 @@ class YouTubeStreamProxy {
       return;
     }
 
+    // Always use bounded range requests (512 KiB video / 64 KiB audio) rather than
+    // piping open-ended `bytes=0-` requests to googlevideo.com, which prevents
+    // YouTube's CDN from throttling open-ended connections or dropping them at ~60s.
     // Overlap adjacent bounded ranges so high-bitrate playback can keep reading
     // while the CDN handles the next request. Memory is bounded per local reader.
     // A 512 KiB audio read can represent over half a minute. Keep its reads
@@ -191,10 +225,13 @@ class YouTubeStreamProxy {
         final pending = <Future<Uint8List>>[];
         for (var i = 0; i < parallelReads && current <= end; i++) {
           final last = min(current + chunkSize - 1 - (audio ? current % chunkSize : 0), end);
-          pending.add(_readChunk(target, current, last));
+          pending.add(_readChunk(target, current, last, () => disconnected));
           current = last + 1;
         }
-        for (final bytes in await Future.wait(pending)) {
+        final chunks = await Future.wait(pending);
+        if (disconnected) break;
+        for (final bytes in chunks) {
+          if (disconnected) break;
           response.add(bytes);
         }
         await response.flush();
@@ -209,19 +246,32 @@ class YouTubeStreamProxy {
     }
   }
 
-  Future<Uint8List> _readChunk(_ProxyTarget target, int start, int end) async {
+  Future<Uint8List> _readChunk(
+    _ProxyTarget target,
+    int start,
+    int end,
+    bool Function() isCancelled,
+  ) async {
     const timeout = Duration(seconds: 6);
     final data = Uint8List(end - start + 1);
     var offset = 0;
     var failures = 0;
-    while (offset < data.length) {
+    while (offset < data.length && !isCancelled()) {
       final first = start + offset;
       HttpClientRequest? request;
       try {
         request = await _client.getUrl(Uri.parse(target.remoteUrl));
+        if (isCancelled()) {
+          request.abort();
+          return Uint8List(0);
+        }
         request.headers.set(HttpHeaders.userAgentHeader, target.userAgent);
         request.headers.set(HttpHeaders.rangeHeader, 'bytes=$first-$end');
         final upstream = await request.close().timeout(timeout);
+        if (isCancelled()) {
+          await upstream.listen(null).cancel();
+          return Uint8List(0);
+        }
         final range = upstream.headers.value(HttpHeaders.contentRangeHeader);
         final last = range == null ? null : _rangeEnd(range, first, end, target.totalLength);
         final wholeFile = upstream.statusCode == HttpStatus.ok && first == 0 &&
@@ -233,6 +283,10 @@ class YouTubeStreamProxy {
 
         final limit = (last ?? end) - start + 1;
         await for (final bytes in upstream.timeout(timeout)) {
+          if (isCancelled()) {
+            request.abort();
+            return Uint8List(0);
+          }
           if (offset + bytes.length > limit) {
             offset = first - start;
             throw const HttpException('Media exceeded the advertised range');
@@ -243,6 +297,7 @@ class YouTubeStreamProxy {
         if (offset < limit) throw const HttpException('Incomplete media range');
       } catch (_) {
         request?.abort();
+        if (isCancelled()) return Uint8List(0);
         if (++failures >= 3) rethrow;
         await Future<void>.delayed(Duration(milliseconds: 120 * failures));
       }
