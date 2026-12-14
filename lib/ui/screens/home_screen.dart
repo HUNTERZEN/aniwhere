@@ -98,6 +98,15 @@ class HomeScreen extends ConsumerWidget {
                     child: glassEnabled
                         ? GlassTabBar.bottom(
                             quality: GlassQuality.premium,
+                            settings: (isDark
+                                    ? LiquidGlassSettings.ios27Dark
+                                    : LiquidGlassSettings.ios27Light)
+                                .copyWith(
+                              glassColor: isDark
+                                  ? const Color(0x10FFFFFF)
+                                  : const Color(0x45F8F8F8),
+                              frostOpacity: isDark ? 0.38 : 0.28,
+                            ),
                             barHeight: _navBarHeight,
                             horizontalPadding: 16.0,
                             verticalPadding: 10.0,
