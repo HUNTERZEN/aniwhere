@@ -57,10 +57,12 @@ class HomeScreen extends ConsumerWidget {
     return Scaffold(
       resizeToAvoidBottomInset: false,
       extendBody: true,
-      body: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Offstage(offstage: systemPip, child: RepaintBoundary(child: child)),
+      body: SizedBox.expand(
+        child: Stack(
+          fit: StackFit.expand,
+          clipBehavior: Clip.none,
+          children: [
+            Offstage(offstage: systemPip, child: RepaintBoundary(child: child)),
 
           // Floating Music Mini Player stays cleanly above the 5-tab Liquid Glass bar
           if (hasTrack && activeYtVideo == null)
@@ -158,7 +160,8 @@ class HomeScreen extends ConsumerWidget {
                 ),
               ),
             ),
-        ],
+          ],
+        ),
       ),
     );
   }

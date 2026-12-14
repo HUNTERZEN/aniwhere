@@ -1225,7 +1225,11 @@ class _YouTubeDraggablePlayerOverlayState
       _pip.setMethodCallHandler((call) async {
         if (!mounted) return;
         if (call.method == 'modeChanged') {
-          ref.read(youtubeSystemPipProvider.notifier).state = call.arguments == true;
+          final inPip = call.arguments == true;
+          ref.read(youtubeSystemPipProvider.notifier).state = inPip;
+          if (inPip && _showControls) {
+            setState(() => _showControls = false);
+          }
         } else if (call.method == 'mediaAction') {
           final map = call.arguments as Map?;
           final action = map?['action']?.toString();
@@ -2397,12 +2401,12 @@ class _YouTubeDraggablePlayerOverlayState
             color: Colors.black,
             child: _videoController != null && !_hasError
                 ? Transform.scale(
-                    scale: _videoZoom,
+                    scale: hideControls ? 1.0 : _videoZoom,
                     child: Video(
                       key: _videoWidgetKey,
                       pauseUponEnteringBackgroundMode: false,
                       controller: _videoController!,
-                      fit: hideControls ? BoxFit.contain : _videoFit,
+                      fit: hideControls ? BoxFit.cover : _videoFit,
                       controls: NoVideoControls,
                     ),
                   )

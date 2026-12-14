@@ -1,8 +1,10 @@
 package com.aniwhere.aniwhere
 
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.util.Rational
 import android.app.Notification
 import android.app.NotificationChannel
@@ -58,15 +60,55 @@ class MainActivity : FlutterActivity() {
 
     @android.annotation.TargetApi(Build.VERSION_CODES.O)
     private fun videoPipParams(): PictureInPictureParams {
-        return PictureInPictureParams.Builder()
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val prevAction = RemoteAction(
+            Icon.createWithResource(this, android.R.drawable.ic_media_previous),
+            "Previous",
+            "Previous video",
+            PendingIntent.getBroadcast(this, 11, Intent("com.aniwhere.music.ACTION_PREVIOUS").setPackage(packageName), flags)
+        )
+        val playPauseAction = if (youtubePlaying) {
+            RemoteAction(
+                Icon.createWithResource(this, android.R.drawable.ic_media_pause),
+                "Pause",
+                "Pause video",
+                PendingIntent.getBroadcast(this, 12, Intent("com.aniwhere.music.ACTION_PAUSE").setPackage(packageName), flags)
+            )
+        } else {
+            RemoteAction(
+                Icon.createWithResource(this, android.R.drawable.ic_media_play),
+                "Play",
+                "Play video",
+                PendingIntent.getBroadcast(this, 13, Intent("com.aniwhere.music.ACTION_PLAY").setPackage(packageName), flags)
+            )
+        }
+        val nextAction = RemoteAction(
+            Icon.createWithResource(this, android.R.drawable.ic_media_next),
+            "Next",
+            "Next video",
+            PendingIntent.getBroadcast(this, 14, Intent("com.aniwhere.music.ACTION_NEXT").setPackage(packageName), flags)
+        )
+
+        val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
-            .build()
+            .setActions(listOf(prevAction, playPauseAction, nextAction))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(youtubePlaying && activeMediaSource == "youtube")
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (youtubePlaying && supportsVideoPip()) {
-            enterPictureInPictureMode(videoPipParams())
+        if (youtubePlaying && activeMediaSource == "youtube" && supportsVideoPip() && !isInPictureInPictureMode) {
+            try {
+                enterPictureInPictureMode(videoPipParams())
+            } catch (_: Throwable) {}
         }
     }
 
@@ -115,12 +157,16 @@ class MainActivity : FlutterActivity() {
                     val isPlaying = call.argument<Boolean>("isPlaying") ?: false
                     val position = (call.argument<Number>("position")?.toLong()) ?: 0L
                     val duration = (call.argument<Number>("duration")?.toLong()) ?: 0L
+                    youtubePlaying = isPlaying
+                    if (supportsVideoPip()) setPictureInPictureParams(videoPipParams())
                     updateMediaSessionAndNotification(title, artist, "YouTube", artUrl, isPlaying, position, duration)
                     result.success(true)
                 }
                 "stopMedia" -> {
                     if (activeMediaSource == "youtube") {
                         activeMediaSource = "music"
+                        youtubePlaying = false
+                        if (supportsVideoPip()) setPictureInPictureParams(videoPipParams())
                         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                         notificationManager.cancel(NOTIFICATION_ID)
                         mediaSession?.isActive = false
