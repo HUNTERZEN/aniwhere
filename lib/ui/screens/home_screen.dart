@@ -28,6 +28,7 @@ class HomeScreen extends ConsumerWidget {
     final hasTrack = ref.watch(musicPlayerProvider.select((s) => s.hasTrack));
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final isBarVisible = ref.watch(isBottomBarVisibleProvider);
+    final glassEnabled = ref.watch(liquidGlassProvider);
     final systemPip = ref.watch(youtubeSystemPipProvider);
     final activeYtVideo = ref.watch(activeYouTubeVideoProvider);
     final ytExpandProgress = ref.watch(ytExpandProgressProvider);
@@ -94,45 +95,53 @@ class HomeScreen extends ConsumerWidget {
                   ignoring: !isBarVisible || ytExpandProgress > 0.4,
                   child: SafeArea(
                     top: false,
-                    child: GlassTabBar.bottom(
-                      quality: GlassQuality.premium,
-                      barHeight: _navBarHeight,
-                      horizontalPadding: 16.0,
-                      verticalPadding: 10.0,
-                      selectedIndex: selectedIndex,
-                      onTabSelected: (index) => _onItemTapped(context, ref, index),
-                      selectedIconColor: activeAccent,
-                      selectedLabelColor: activeAccent,
-                      unselectedIconColor: idleInk,
-                      unselectedLabelColor: idleInk,
-                      tabs: const [
-                        GlassTab(
-                          icon: Icon(Icons.home_outlined),
-                          activeIcon: Icon(Icons.home_rounded),
-                          label: 'Home',
-                        ),
-                        GlassTab(
-                          icon: Icon(Icons.music_note_outlined),
-                          activeIcon: Icon(Icons.music_note_rounded),
-                          label: 'Music',
-                        ),
-                        GlassTab(
-                          icon: Icon(Icons.auto_stories_outlined),
-                          activeIcon: Icon(Icons.auto_stories_rounded),
-                          label: 'Manga',
-                        ),
-                        GlassTab(
-                          icon: Icon(Icons.video_library_outlined),
-                          activeIcon: Icon(Icons.video_library_rounded),
-                          label: 'Library',
-                        ),
-                        GlassTab(
-                          icon: Icon(Icons.settings_outlined),
-                          activeIcon: Icon(Icons.settings_rounded),
-                          label: 'Settings',
-                        ),
-                      ],
-                    ),
+                    child: glassEnabled
+                        ? GlassTabBar.bottom(
+                            quality: GlassQuality.premium,
+                            barHeight: _navBarHeight,
+                            horizontalPadding: 16.0,
+                            verticalPadding: 10.0,
+                            selectedIndex: selectedIndex,
+                            onTabSelected: (index) => _onItemTapped(context, ref, index),
+                            selectedIconColor: activeAccent,
+                            selectedLabelColor: activeAccent,
+                            unselectedIconColor: idleInk,
+                            unselectedLabelColor: idleInk,
+                            tabs: const [
+                              GlassTab(
+                                icon: Icon(Icons.home_outlined),
+                                activeIcon: Icon(Icons.home_rounded),
+                                label: 'Home',
+                              ),
+                              GlassTab(
+                                icon: Icon(Icons.music_note_outlined),
+                                activeIcon: Icon(Icons.music_note_rounded),
+                                label: 'Music',
+                              ),
+                              GlassTab(
+                                icon: Icon(Icons.auto_stories_outlined),
+                                activeIcon: Icon(Icons.auto_stories_rounded),
+                                label: 'Manga',
+                              ),
+                              GlassTab(
+                                icon: Icon(Icons.video_library_outlined),
+                                activeIcon: Icon(Icons.video_library_rounded),
+                                label: 'Library',
+                              ),
+                              GlassTab(
+                                icon: Icon(Icons.settings_outlined),
+                                activeIcon: Icon(Icons.settings_rounded),
+                                label: 'Settings',
+                              ),
+                            ],
+                          )
+                        : _SolidNavBar(
+                            selectedIndex: selectedIndex,
+                            isDark: isDark,
+                            activeColor: activeAccent,
+                            idleColor: idleInk,
+                            onTabSelected: (index) => _onItemTapped(context, ref, index),
+                          ),
                   ),
                 ),
               ),
@@ -177,5 +186,96 @@ class HomeScreen extends ConsumerWidget {
         context.go(AppRouter.settings);
         break;
     }
+  }
+}
+
+class _SolidNavBar extends StatelessWidget {
+  final int selectedIndex;
+  final bool isDark;
+  final Color activeColor;
+  final Color idleColor;
+  final ValueChanged<int> onTabSelected;
+
+  const _SolidNavBar({
+    required this.selectedIndex,
+    required this.isDark,
+    required this.activeColor,
+    required this.idleColor,
+    required this.onTabSelected,
+  });
+
+  static const _items = [
+    (Icons.home_outlined, Icons.home_rounded, 'Home'),
+    (Icons.music_note_outlined, Icons.music_note_rounded, 'Music'),
+    (Icons.auto_stories_outlined, Icons.auto_stories_rounded, 'Manga'),
+    (Icons.video_library_outlined, Icons.video_library_rounded, 'Library'),
+    (Icons.settings_outlined, Icons.settings_rounded, 'Settings'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = isDark ? const Color(0xFF1C1C1E) : const Color(0xFFFFFFFF);
+    final border = isDark
+        ? Colors.white.withValues(alpha: 0.12)
+        : Colors.black.withValues(alpha: 0.08);
+    final pillColor = isDark
+        ? Colors.white.withValues(alpha: 0.10)
+        : Colors.black.withValues(alpha: 0.06);
+
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0),
+      padding: const EdgeInsets.all(4.0),
+      height: HomeScreen._navBarHeight,
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(HomeScreen._navBarHeight * 0.5),
+        border: Border.all(color: border, width: 1.0),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.40 : 0.12),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        children: List.generate(_items.length, (i) {
+          final item = _items[i];
+          final selected = i == selectedIndex;
+          final color = selected ? activeColor : idleColor;
+          return Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => onTabSelected(i),
+              child: Container(
+                decoration: selected
+                    ? BoxDecoration(
+                        color: pillColor,
+                        borderRadius: BorderRadius.circular((HomeScreen._navBarHeight - 8.0) * 0.5),
+                      )
+                    : null,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(selected ? item.$2 : item.$1, size: 23, color: color),
+                    const SizedBox(height: 2),
+                    Text(
+                      item.$3,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                        color: color,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
   }
 }

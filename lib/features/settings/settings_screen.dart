@@ -17,7 +17,6 @@ import '../../features/auth/sign_in_screen.dart';
 import '../../features/music/music_providers.dart';
 import '../../ui/widgets/glass_app_bar.dart';
 import '../../ui/widgets/section_entrance.dart';
-import '../../ui/widgets/liquid_glass.dart';
 
 /// Settings screen for app configuration
 /// Now with full music/audio settings
@@ -173,71 +172,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   _SwitchSettingsTile(
                     icon: Icons.auto_awesome,
                     title: 'Liquid Glass',
-                    subtitle: 'Frosted glass blur on nav bar & overlays',
+                    subtitle: 'iOS 27 Liquid Glass on nav bar & overlays',
                     value: ref.watch(liquidGlassProvider),
                     onChanged: (v) =>
                         ref.read(liquidGlassProvider.notifier).state = v,
                   ),
-                  if (ref.watch(liquidGlassProvider)) ...[
-                    _SliderSettingsTile(
-                      icon: Icons.blur_on,
-                      title: 'Liquid Glass Blur',
-                      subtitle: '${ref.watch(liquidGlassIntensityProvider).toInt()}px radius',
-                      value: ref.watch(liquidGlassIntensityProvider),
-                      min: 5.0,
-                      max: 45.0,
-                      divisions: 40,
-                      onChanged: (v) =>
-                          ref.read(liquidGlassIntensityProvider.notifier).state = v,
-                    ),
-                    _SliderSettingsTile(
-                      icon: Icons.opacity,
-                      title: 'Liquid Glass Opacity',
-                      subtitle: '${(ref.watch(liquidGlassOpacityProvider) * 100).toInt()}% tint',
-                      value: ref.watch(liquidGlassOpacityProvider),
-                      min: 0.15,
-                      max: 0.70,
-                      divisions: 55,
-                      onChanged: (v) =>
-                          ref.read(liquidGlassOpacityProvider.notifier).state = v,
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Container(
-                            height: 52,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(20),
-                              gradient: const LinearGradient(
-                                colors: [Color(0xFFFA2D48), Color(0xFF7C5CFC), Color(0xFF2563EB)],
-                              ),
-                            ),
-                          ),
-                          const LiquidGlassContainer(
-                            height: 52,
-                            radius: 20,
-                            padding: EdgeInsets.symmetric(horizontal: 16),
-                            child: Row(
-                              children: [
-                                Icon(Icons.auto_awesome, color: Colors.white, size: 20),
-                                SizedBox(width: 10),
-                                Flexible(child: Text(
-                                  'Glass preview',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                )),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
                   _SwitchSettingsTile(
                     icon: Icons.notifications_active,
                     title: 'System Media & Device Capsule',
@@ -1241,78 +1180,6 @@ class _SwitchSettingsTile extends StatelessWidget {
         activeTrackColor: AppColors.primary,
       ),
       onTap: () => onChanged(!value),
-    );
-  }
-}
-
-/// Slider settings tile for continuous adjustments like blur and opacity
-class _SliderSettingsTile extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final double value;
-  final double min;
-  final double max;
-  final int? divisions;
-  final ValueChanged<double> onChanged;
-
-  const _SliderSettingsTile({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.value,
-    required this.min,
-    required this.max,
-    this.divisions,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 22, color: AppColors.primary),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Text(
-                  title,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          Slider(
-            value: value.clamp(min, max),
-            min: min,
-            max: max,
-            divisions: divisions,
-            activeColor: AppColors.primary,
-            onChanged: onChanged,
-          ),
-        ],
-      ),
     );
   }
 }

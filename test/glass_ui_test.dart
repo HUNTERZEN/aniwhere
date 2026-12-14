@@ -91,6 +91,13 @@ void main() {
     await tester.tap(find.text('Music').first);
     await tester.pumpAndSettle();
     expect(find.text('Section /music'), findsOneWidget);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(HomeScreen)),
+    );
+    container.read(liquidGlassProvider.notifier).state = false;
+    await tester.pumpAndSettle();
+    expect(find.byType(GlassTabBar), findsNothing);
+    expect(find.text('Music'), findsOneWidget);
   });
 
   testWidgets('custom controls release their press when scrolling wins', (tester) async {
@@ -127,9 +134,11 @@ void main() {
     await tester.tap(find.text('Dark'));
     await tester.pumpAndSettle();
     expect(preferences.saved.themeMode, settings.ThemeMode.dark);
+    expect(find.text('Liquid Glass Blur'), findsNothing);
+    expect(find.text('Liquid Glass Opacity'), findsNothing);
+    expect(find.text('Glass preview'), findsNothing);
     await tester.tap(find.text('Liquid Glass'));
     await tester.pumpAndSettle();
-    expect(find.text('Liquid Glass Blur'), findsNothing);
     expect(SettingsStorage.getBool('liquid_glass_enabled', defaultValue: true), isFalse);
     await tester.ensureVisible(find.text('Reduce Animations'));
     await tester.tap(find.text('Reduce Animations'));
